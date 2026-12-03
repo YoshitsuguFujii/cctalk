@@ -1,0 +1,59 @@
+import stat
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+KEYS = ("slack_bot_token", "slack_app_token", "team_id", "user_id")
+
+
+class ConfigError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Config:
+    slack_bot_token: str = field(repr=False)
+    slack_app_token: str = field(repr=False)
+    team_id: str
+    user_id: str
+
+
+def home() -> Path:
+    return Path.home() / ".cctalk"
+
+
+def config_path() -> Path:
+    return home() / "config.toml"
+
+
+def bridge_socket() -> Path:
+    return home() / "bridge.sock"
+
+
+def run_dir(session_id: str) -> Path:
+    return home() / "run" / session_id
+
+
+def codex_socket(session_id: str) -> Path:
+    return home() / "codex" / f"{session_id}.sock"
+
+
+def ensure_home() -> Path:
+    home().mkdir(mode=0o700, exist_ok=True)
+    return home()
+
+
+def load_config(path: Path) -> Config:
+    if not path.is_file():
+        raise ConfigError(f"設定ファイルがありません: {path}")
+    mode = stat.S_IMODE(path.stat().st_mode)
+    if mode != 0o600:
+        raise ConfigError(
+            f"設定ファイルの権限を 0600 にしてください（いまは {mode:04o}）: {path}"
+        )
+    with path.open("rb") as f:
+        data = tomllib.load(f)
+    missing = [key for key in KEYS if not data.get(key)]
+    if missing:
+        raise ConfigError(f"設定ファイルにキーが足りません: {', '.join(missing)}")
+    return Config(**{key: data[key] for key in KEYS})

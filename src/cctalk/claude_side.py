@@ -1,0 +1,269 @@
+import asyncio
+import json
+import os
+import sys
+import unicodedata
+from collections.abc import Callable
+from importlib.metadata import version
+from pathlib import Path
+
+from cctalk import config
+
+RECONNECT_SECONDS = 3
+ASK_TIMEOUT_SECONDS = 600
+LINE_LIMIT = 16 * 1024 * 1024
+PREVIEW_LIMIT = 3000
+# 「·」は、Claude Code が表示用に置き換えた文字の跡
+INCOMPLETE_MARKS = ("code points elided", "(value unserializable)", "[REDACTED]", "·")
+# 制御文字、双方向制御やゼロ幅などの書式文字、行・段落の区切り
+HIDDEN_CATEGORIES = ("Cc", "Cf", "Zl", "Zp")
+VARIATION_SELECTORS = ((0xFE00, 0xFE0F), (0xE0100, 0xE01EF))
+# Slack ではコードブロックに入れて表示する。中に区切りがあると途中で閉じ、全文をそのまま見せられない
+CODE_FENCE = "```"
+SERVER_NAME = "cctalk"
+PERMISSION_REQUEST = "notifications/claude/channel/permission_request"
+PERMISSION_FIELDS = ("request_id", "tool_name", "description", "input_preview")
+# Claude Code では /mcp__cctalk__rename <名前> というスラッシュコマンドになる
+RENAME_PROMPT = {
+    "name": "rename",
+    "description": "このセッションの Slack チャンネルの名前を変える",
+    "arguments": [
+        {"name": "name", "description": "新しいチャンネル名", "required": True}
+    ],
+}
+
+
+def answerable_from_slack(tool_name: str, input_preview: str) -> bool:
+    if tool_name != "Bash" or not shows_as_written(input_preview):
+        return False
+    return not any(mark in input_preview for mark in INCOMPLETE_MARKS)
+
+
+def shows_as_written(text: str) -> bool:
+    """Slack のコードブロックに入れたとき、見た目と中身がずれない文字列か。"""
+    if len(text) > PREVIEW_LIMIT or CODE_FENCE in text:
+        return False
+    if text.startswith("`") or text.endswith("`"):
+        return False
+    return not any(_changes_appearance(char) for char in text)
+
+
+def _changes_appearance(char: str) -> bool:
+    if char in "\n\t":
+        return False
+    hidden = unicodedata.category(char) in HIDDEN_CATEGORIES
+    return hidden or any(low <= ord(char) <= high for low, high in VARIATION_SELECTORS)
+
+
+def hook_output(questions: list, answers: dict) -> dict:
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "allow",
+            "updatedInput": {"questions": questions, "answers": answers},
+        }
+    }
+
+
+def encode_line(message: dict) -> bytes:
+    return json.dumps(message, ensure_ascii=False).encode() + b"\n"
+
+
+async def send_line(writer: asyncio.StreamWriter, message: dict) -> None:
+    writer.write(encode_line(message))
+    await writer.drain()
+
+
+class Channel:
+    def __init__(
+        self,
+        session_id: str,
+        cwd: str,
+        socket_path: Path,
+        send_rpc: Callable[[dict], None],
+    ) -> None:
+        self._register = {
+            "type": "register",
+            "kind": "claude",
+            "id": session_id,
+            "cwd": cwd,
+        }
+        self._socket = socket_path
+        self._send_rpc = send_rpc
+        self._bridge: asyncio.StreamWriter | None = None
+
+    def on_rpc(self, message: dict) -> None:
+        method, request_id = message.get("method"), message.get("id")
+        if method is None:
+            return
+        params = message.get("params") or {}
+        if request_id is None:
+            if method == PERMISSION_REQUEST:
+                self._to_bridge(
+                    {
+                        "type": "permission_request",
+                        **{k: params.get(k) for k in PERMISSION_FIELDS},
+                    }
+                )
+            return
+        if method == "prompts/get" and params.get("name") == RENAME_PROMPT["name"]:
+            result = self._rename((params.get("arguments") or {}).get("name") or "")
+        else:
+            result = _result(method, params)
+        if result is None:
+            error = {"code": -32601, "message": f"Method not found: {method}"}
+            self._send_rpc({"jsonrpc": "2.0", "id": request_id, "error": error})
+        else:
+            self._send_rpc({"jsonrpc": "2.0", "id": request_id, "result": result})
+
+    def _rename(self, name: str) -> dict:
+        if self._bridge is None:
+            report = "cctalk のブリッジにつながっていないので、Slack のチャンネル名は変えられませんでした。"
+        else:
+            self._to_bridge({"type": "rename", "name": name})
+            report = (
+                f"Slack のチャンネル名を「{name}」に変えるよう、cctalk のブリッジに頼みました。"
+                "結果は Slack のチャンネルに出ます。"
+            )
+        text = f"{report}この件について作業は不要です。一言だけ返してください。"
+        return {
+            "messages": [{"role": "user", "content": {"type": "text", "text": text}}]
+        }
+
+    async def run_bridge(self) -> None:
+        while True:
+            try:
+                reader, writer = await asyncio.open_unix_connection(
+                    self._socket, limit=LINE_LIMIT
+                )
+            except OSError:
+                await asyncio.sleep(RECONNECT_SECONDS)
+                continue
+            await self._relay(reader, writer)
+            await asyncio.sleep(RECONNECT_SECONDS)
+
+    async def _relay(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        try:
+            await send_line(writer, self._register)
+            self._bridge = writer
+            async for line in reader:
+                self._from_bridge(json.loads(line))
+        except OSError:
+            pass
+        finally:
+            self._bridge = None
+            writer.close()
+
+    def _from_bridge(self, message: dict) -> None:
+        if message.get("type") == "message":
+            self._notify(
+                "notifications/claude/channel", {"content": message["text"], "meta": {}}
+            )
+        elif message.get("type") == "permission":
+            params = {
+                "request_id": message["request_id"],
+                "behavior": message["behavior"],
+            }
+            self._notify("notifications/claude/channel/permission", params)
+
+    def _notify(self, method: str, params: dict) -> None:
+        self._send_rpc({"jsonrpc": "2.0", "method": method, "params": params})
+
+    def _to_bridge(self, message: dict) -> None:
+        if self._bridge is not None:
+            self._bridge.write(encode_line(message))
+
+
+def _result(method: str, params: dict) -> dict | None:
+    if method == "initialize":
+        return {
+            "protocolVersion": params.get("protocolVersion"),
+            "serverInfo": {"name": SERVER_NAME, "version": version("cctalk")},
+            "capabilities": {
+                "experimental": {"claude/channel": {}, "claude/channel/permission": {}},
+                "prompts": {},
+            },
+        }
+    if method == "tools/list":
+        return {"tools": []}
+    if method == "prompts/list":
+        return {"prompts": [RENAME_PROMPT]}
+    if method == "ping":
+        return {}
+    return None
+
+
+async def ask(
+    session_id: str,
+    hook_input: dict,
+    socket_path: Path,
+    timeout: float = ASK_TIMEOUT_SECONDS,
+) -> dict | None:
+    questions = hook_input["tool_input"]["questions"]
+    try:
+        reader, writer = await asyncio.open_unix_connection(
+            socket_path, limit=LINE_LIMIT
+        )
+    except OSError:
+        return None
+    try:
+        await send_line(
+            writer, {"type": "question", "id": session_id, "questions": questions}
+        )
+        line = await asyncio.wait_for(reader.readline(), timeout)
+    except (OSError, TimeoutError):
+        return None
+    finally:
+        writer.close()
+    if not line:
+        return None
+    return hook_output(questions, json.loads(line)["answers"])
+
+
+async def stop(session_id: str, hook_input: dict, socket_path: Path) -> None:
+    text = hook_input.get("last_assistant_message") or ""
+    try:
+        _, writer = await asyncio.open_unix_connection(socket_path)
+    except OSError:
+        return
+    try:
+        await send_line(writer, {"type": "stop", "id": session_id, "text": text})
+        writer.close()
+        await writer.wait_closed()
+    except OSError:
+        pass
+
+
+def channel_main(session_id: str) -> None:
+    asyncio.run(_channel(session_id))
+
+
+async def _channel(session_id: str) -> None:
+    reader = asyncio.StreamReader(limit=LINE_LIMIT)
+    loop = asyncio.get_running_loop()
+    await loop.connect_read_pipe(
+        lambda: asyncio.StreamReaderProtocol(reader), sys.stdin
+    )
+    channel = Channel(session_id, os.getcwd(), config.bridge_socket(), _write_stdout)
+    bridge = asyncio.create_task(channel.run_bridge())
+    async for line in reader:
+        if line.strip():
+            channel.on_rpc(json.loads(line))
+    bridge.cancel()
+
+
+def _write_stdout(message: dict) -> None:
+    sys.stdout.write(json.dumps(message) + "\n")
+    sys.stdout.flush()
+
+
+def hook_main(mode: str, session_id: str) -> None:
+    hook_input = json.load(sys.stdin)
+    if mode == "stop":
+        asyncio.run(stop(session_id, hook_input, config.bridge_socket()))
+        return
+    output = asyncio.run(ask(session_id, hook_input, config.bridge_socket()))
+    if output is not None:
+        print(json.dumps(output, ensure_ascii=False))

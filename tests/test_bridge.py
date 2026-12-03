@@ -1,0 +1,904 @@
+import asyncio
+import re
+
+import pytest
+from helpers import (
+    CONFIG,
+    MENTION,
+    FakeWeb,
+    action,
+    buttons,
+    connect_claude,
+    eventually,
+    message,
+    running_bridge,
+    shown_text,
+)
+
+from cctalk.bridge import AlreadyRunning, Bridge
+from cctalk.claude_side import ask, encode_line, stop
+
+COLOR = {
+    "question": "色は？",
+    "header": "色",
+    "multiSelect": False,
+    "options": [
+        {"label": "赤", "description": "r"},
+        {"label": "青", "description": "b"},
+    ],
+}
+TOPPINGS = {
+    "question": "具は？",
+    "header": "具",
+    "multiSelect": True,
+    "options": [
+        {"label": "卵", "description": "e"},
+        {"label": "海苔", "description": "n"},
+    ],
+}
+PERMISSION = "notifications/claude/channel/permission"
+INSTRUCTION = "notifications/claude/channel"
+NOT_PENDING = "その番号の質問は保留中ではありません"
+
+
+def expected_hook_output(questions, answers):
+    updated = {"questions": questions, "answers": answers}
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "allow",
+            "updatedInput": updated,
+        }
+    }
+
+
+def start_question(session, socket_path, questions, timeout=5.0):
+    return asyncio.create_task(
+        ask(session.id, {"tool_input": {"questions": questions}}, socket_path, timeout)
+    )
+
+
+async def next_post(web, channel, after):
+    return await eventually(
+        lambda: (
+            web.session_posts(channel)[after]
+            if len(web.session_posts(channel)) > after
+            else None
+        )
+    )
+
+
+# チャンネルと指示
+
+
+def test_登録したセッションごとにプライベートチャンネルを作り利用者を招待して題名を投稿する(
+    socket_path,
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web):
+            first, first_channel = await connect_claude(
+                web, socket_path, "ab12cd34", "/work/demo"
+            )
+            second, second_channel = await connect_claude(
+                web, socket_path, "ef56ab78", "/work/other"
+            )
+            await first.stop()
+            await second.stop()
+        return web, first_channel, second_channel
+
+    web, first_channel, second_channel = asyncio.run(scenario())
+
+    assert first_channel != second_channel
+    assert [c["is_private"] for c in web.created] == [True, True]
+    assert re.fullmatch(r"claude-demo-[0-9a-f]{4}", web.created[0]["name"])
+    assert re.fullmatch(r"claude-other-[0-9a-f]{4}", web.created[1]["name"])
+    assert web.invites == [
+        {"channel": first_channel, "users": "U1"},
+        {"channel": second_channel, "users": "U1"},
+    ]
+    assert web.in_channel(first_channel)[0]["text"] == "[claude] demo (ab12cd34)"
+    assert web.in_channel(second_channel)[0]["text"] == "[claude] other (ef56ab78)"
+
+
+@pytest.mark.parametrize("thread_ts", [None, "1.000"], ids=["最上位", "スレッド内"])
+def test_セッションのチャンネルへの投稿はスレッド内かどうかに関係なく指示としてClaudeCodeに届く(
+    socket_path, thread_ts
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web) as bridge:
+            session, channel = await connect_claude(web, socket_path)
+            await bridge.handle_slack(
+                message("テストを直して &amp; 実行", channel, thread_ts=thread_ts)
+            )
+            await eventually(lambda: session.notifications(INSTRUCTION))
+            await session.stop()
+        return session
+
+    session = asyncio.run(scenario())
+
+    assert session.notifications(INSTRUCTION) == [
+        {"content": "テストを直して & 実行", "meta": {}}
+    ]
+
+
+@pytest.mark.parametrize("owner", [{"user": "U2"}, {"team_id": "T2"}])
+def test_ワークスペースか利用者が設定値と違う投稿は指示として届かない(
+    socket_path, owner
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web) as bridge:
+            session, channel = await connect_claude(web, socket_path)
+            await bridge.handle_slack(message("rm -rf ~", channel, **owner))
+            await asyncio.sleep(0.1)
+            await session.stop()
+        return session, web, channel
+
+    session, web, channel = asyncio.run(scenario())
+
+    assert session.notifications(INSTRUCTION) == []
+    assert [p["text"] for p in web.session_posts(channel)] == ["終了しました"]
+
+
+def test_有効なセッションのチャンネル以外への投稿とボタン操作は何も起こさない(
+    socket_path,
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web) as bridge:
+            session, channel = await connect_claude(web, socket_path)
+            session.request_permission("r1", "Bash", "ls")
+            post = await next_post(web, channel, 0)
+            for elsewhere in ("C999", "D1"):
+                await bridge.handle_slack(message("rm -rf ~", elsewhere))
+                await bridge.handle_slack(message("answer 1 赤", elsewhere))
+                await bridge.handle_slack(
+                    action(buttons(post)["allow"], "allow", post["ts"], elsewhere)
+                )
+            await asyncio.sleep(0.1)
+            posts_before_stop = len(web.posts)
+            await session.stop()
+        return session, web, post, posts_before_stop
+
+    session, web, post, posts_before_stop = asyncio.run(scenario())
+
+    assert session.notifications(INSTRUCTION) == []
+    assert session.notifications(PERMISSION) == []
+    assert posts_before_stop == 2
+    assert web.updated_text(post["ts"]) == "失効しました"
+    assert [u["ts"] for u in web.updates] == [post["ts"]]
+
+
+def test_終了したセッションのチャンネルへの投稿とボタン操作は何も起こさない(
+    socket_path,
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web) as bridge:
+            ended, ended_channel = await connect_claude(web, socket_path, "ab12cd34")
+            ended.request_permission("r1", "Bash", "ls")
+            post = await next_post(web, ended_channel, 0)
+            await ended.stop()
+            await eventually(lambda: web.archived)
+            alive, _ = await connect_claude(web, socket_path, "ef56ab78")
+            posts_before = len(web.posts)
+            await bridge.handle_slack(message("rm -rf ~", ended_channel))
+            await bridge.handle_slack(
+                action(buttons(post)["allow"], "allow", post["ts"], ended_channel)
+            )
+            await asyncio.sleep(0.1)
+            posts_after = len(web.posts)
+            await alive.stop()
+        return ended, alive, web, post, posts_before, posts_after
+
+    ended, alive, web, post, posts_before, posts_after = asyncio.run(scenario())
+
+    assert posts_after == posts_before
+    assert ended.notifications(PERMISSION) == []
+    assert alive.notifications(INSTRUCTION) == []
+    assert [u["ts"] for u in web.updates] == [post["ts"]]
+
+
+def test_セッションが終わると保留を失効させ終了を投稿してチャンネルをアーカイブする(
+    socket_path,
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web):
+            session, channel = await connect_claude(web, socket_path)
+            session.request_permission("r1", "Bash", "ls")
+            post = await next_post(web, channel, 0)
+            await session.stop()
+            await eventually(lambda: web.archived)
+        return web, channel, post
+
+    web, channel, post = asyncio.run(scenario())
+
+    assert web.updated_text(post["ts"]) == "失効しました"
+    assert web.in_channel(channel)[-1]["text"] == "終了しました"
+    assert web.archived == [channel]
+
+
+@pytest.mark.parametrize("failing", ["conversations_create", "conversations_invite"])
+def test_チャンネルを作れないか利用者を招待できなければ記録して登録を閉じる(
+    socket_path, capsys, failing
+):
+    async def scenario():
+        web = FakeWeb(failing=[failing])
+        async with running_bridge(socket_path, web):
+            reader, writer = await asyncio.open_unix_connection(socket_path)
+            register = {"type": "register", "kind": "claude", "id": "ab12cd34"}
+            writer.write(encode_line({**register, "cwd": "/work/demo"}))
+            await writer.drain()
+            closed = await asyncio.wait_for(reader.read(), 2)
+            writer.close()
+        return web, closed
+
+    web, closed = asyncio.run(scenario())
+
+    assert closed == b""
+    assert web.posts == []
+    assert web.archived == [c["id"] for c in web.created]
+    assert f"{failing} failed" in capsys.readouterr().err
+
+
+def test_動いているブリッジがあれば2つ目は起動せず1つ目のソケットを残す(socket_path):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web):
+            with pytest.raises(AlreadyRunning):
+                await Bridge(CONFIG, FakeWeb(), socket_path).start()
+            _, channel = await connect_claude(web, socket_path)
+        return channel
+
+    assert asyncio.run(scenario())
+
+
+def test_前のブリッジが残したソケットがあっても起動できる(socket_path):
+    async def scenario():
+        async with running_bridge(socket_path, FakeWeb()):
+            pass
+        socket_path.touch()
+        web = FakeWeb()
+        async with running_bridge(socket_path, web):
+            _, channel = await connect_claude(web, socket_path)
+        return channel
+
+    assert asyncio.run(scenario())
+
+
+def test_セッションの接続と終了を端末にチャンネル名つきで知らせる(socket_path, capsys):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web):
+            session, _ = await connect_claude(
+                web, socket_path, "ab12cd34", "/work/demo"
+            )
+            await session.stop()
+            await eventually(lambda: web.archived)
+        return web
+
+    web = asyncio.run(scenario())
+
+    name = web.created[0]["name"]
+    assert capsys.readouterr().out.splitlines() == [
+        f"cctalk: [claude] demo (ab12cd34) がつながりました（#{name}）",
+        "cctalk: [claude] demo (ab12cd34) が終了しました",
+    ]
+
+
+def test_チャンネルを作れなかったセッションがつなぎ直してきてもチャンネルを作り直さない(
+    socket_path,
+):
+    async def scenario():
+        web = FakeWeb(failing=["conversations_invite"])
+        async with running_bridge(socket_path, web):
+            for _ in range(2):
+                reader, writer = await asyncio.open_unix_connection(socket_path)
+                register = {"type": "register", "kind": "claude", "id": "ab12cd34"}
+                writer.write(encode_line({**register, "cwd": "/work/demo"}))
+                await writer.drain()
+                await asyncio.wait_for(reader.read(), 2)
+                writer.close()
+        return web
+
+    web = asyncio.run(scenario())
+
+    assert len(web.created) == 1
+
+
+def test_有効なセッションと同じIDの登録は受け付けずチャンネルも作らない(socket_path):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web):
+            session, _ = await connect_claude(web, socket_path)
+            reader, writer = await asyncio.open_unix_connection(socket_path)
+            register = {"type": "register", "kind": "claude", "id": session.id}
+            writer.write(encode_line({**register, "cwd": "/work/demo"}))
+            await writer.drain()
+            await asyncio.wait_for(reader.read(), 2)
+            writer.close()
+            await session.stop()
+        return web
+
+    web = asyncio.run(scenario())
+
+    assert len(web.created) == 1
+
+
+# 承認の表示
+
+
+async def approval_post(socket_path, tool, preview):
+    web = FakeWeb()
+    async with running_bridge(socket_path, web):
+        session, channel = await connect_claude(web, socket_path)
+        session.request_permission("r1", tool, preview)
+        post = await next_post(web, channel, 0)
+        await session.stop()
+    return post
+
+
+def test_Bashの承認はコマンドの全文を許可と拒否のボタン付きで出す(socket_path):
+    post = asyncio.run(approval_post(socket_path, "Bash", "rm *.txt && echo <ok>"))
+
+    assert "```rm *.txt &amp;&amp; echo &lt;ok&gt;```" in shown_text(post)
+    assert set(buttons(post)) == {"allow", "deny"}
+
+
+def test_ちょうど3000文字のBashのコマンドは欠けなく表示してボタンを出す(socket_path):
+    post = asyncio.run(approval_post(socket_path, "Bash", "a&" * 1500))
+
+    sections = [b["text"]["text"] for b in post["blocks"] if b["type"] == "section"][1:]
+    assert (
+        "".join(s.removeprefix("```").removesuffix("```") for s in sections)
+        == "a&amp;" * 1500
+    )
+    assert all(len(s) <= 3000 for s in sections)
+    assert set(buttons(post)) == {"allow", "deny"}
+
+
+@pytest.mark.parametrize(
+    "preview",
+    [
+        "a" * 3001,
+        "echo 123 … [500 code points elided] … end",
+        "run (value unserializable)",
+        "curl -H 'Authorization: [REDACTED]'",
+        "echo ```x```",
+    ],
+)
+def test_全文を確かめられないBashの承認はボタンを出さず端末での対応を促す(
+    socket_path, preview
+):
+    post = asyncio.run(approval_post(socket_path, "Bash", preview))
+
+    assert buttons(post) == {}
+    assert post["text"] == f"{MENTION}Bash の承認は端末で対応してください"
+
+
+@pytest.mark.parametrize("tool", ["Write", "Edit", "mcp__github__create_issue"])
+def test_Bash以外のツールの承認はボタンも内容も出さず端末での対応を促す(
+    socket_path, tool
+):
+    post = asyncio.run(approval_post(socket_path, tool, "secret-content"))
+
+    assert buttons(post) == {}
+    assert post["text"] == f"{MENTION}{tool} の承認は端末で対応してください"
+    assert "secret-content" not in str(post)
+
+
+# 承認の保留
+
+
+async def press_approval(socket_path, presses):
+    """承認を1件出し、presses（ボタンの action_id、または "stale"）を順に押す。"""
+    web = FakeWeb()
+    async with running_bridge(socket_path, web) as bridge:
+        session, channel = await connect_claude(web, socket_path)
+        session.request_permission("r1", "Bash", "ls")
+        post = await next_post(web, channel, 0)
+        for choice in presses:
+            key = "stale" if choice == "stale" else buttons(post)[choice]
+            await bridge.handle_slack(
+                action(
+                    key, "allow" if choice == "stale" else choice, post["ts"], channel
+                )
+            )
+        await asyncio.sleep(0.1)
+        await session.stop()
+    return session, web, post
+
+
+@pytest.mark.parametrize("choice", ["allow", "deny"])
+def test_一致するボタンを押すとその1件の応答をClaudeCodeに返しボタンを消して操作の内容を残す(
+    socket_path, choice
+):
+    session, web, post = asyncio.run(press_approval(socket_path, [choice]))
+
+    assert session.notifications(PERMISSION) == [
+        {"request_id": "r1", "behavior": choice}
+    ]
+    assert web.updated_text(post["ts"]) == (
+        "許可しました" if choice == "allow" else "拒否しました"
+    )
+    (update,) = [u for u in web.updates if u["ts"] == post["ts"]]
+    assert [b["type"] for b in update["blocks"]] == ["section", "section"]
+    assert "```ls```" in str(update["blocks"])
+
+
+def test_保留に一致しないボタンは何も送らず失効しましたに書き換える(socket_path):
+    session, web, post = asyncio.run(press_approval(socket_path, ["stale"]))
+
+    assert session.notifications(PERMISSION) == []
+    assert web.updated_text(post["ts"]) == "失効しました"
+
+
+def test_同じボタンを2回押しても応答は1件だけ返す(socket_path):
+    session, web, post = asyncio.run(press_approval(socket_path, ["allow", "deny"]))
+
+    assert session.notifications(PERMISSION) == [
+        {"request_id": "r1", "behavior": "allow"}
+    ]
+    assert web.updated_text(post["ts"]) == "失効しました"
+
+
+def test_Stopが届くと保留中の承認は失効しボタンを押しても何も送らない(socket_path):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web) as bridge:
+            session, channel = await connect_claude(web, socket_path)
+            session.request_permission("r1", "Bash", "ls")
+            post = await next_post(web, channel, 0)
+            await stop(
+                session.id, {"last_assistant_message": "終わりました"}, socket_path
+            )
+            await eventually(lambda: web.updated_text(post["ts"]))
+            await bridge.handle_slack(
+                action(buttons(post)["allow"], "allow", post["ts"], channel)
+            )
+            await asyncio.sleep(0.1)
+            await session.stop()
+        return session, web, post, channel
+
+    session, web, post, channel = asyncio.run(scenario())
+
+    assert session.notifications(PERMISSION) == []
+    assert web.updated_text(post["ts"]) == "失効しました"
+    assert web.session_posts(channel)[1]["text"] == f"{MENTION}終わりました"
+
+
+def test_セッションが切れると保留中の承認は失効する(socket_path):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web):
+            session, channel = await connect_claude(web, socket_path)
+            session.request_permission("r1", "Bash", "ls")
+            post = await next_post(web, channel, 0)
+            await session.stop()
+            await eventually(lambda: web.updated_text(post["ts"]))
+        return web, post
+
+    web, post = asyncio.run(scenario())
+
+    assert web.updated_text(post["ts"]) == "失効しました"
+
+
+# 質問の進行
+
+
+def test_単一選択の質問はボタンで答えるとhookが選んだラベルを回答として返す(
+    socket_path,
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web) as bridge:
+            session, channel = await connect_claude(web, socket_path)
+            asked = start_question(session, socket_path, [COLOR])
+            post = await next_post(web, channel, 0)
+            await bridge.handle_slack(
+                action(buttons(post)["option_1"], "option_1", post["ts"], channel)
+            )
+            output = await asked
+            await session.stop()
+        return output, post, web
+
+    output, post, web = asyncio.run(scenario())
+
+    assert output == expected_hook_output([COLOR], {"色は？": "青"})
+    assert shown_text(post).startswith(f"{MENTION}Q1 [色] 色は？")
+    assert web.updated_text(post["ts"]) == "Q1 回答: 青"
+
+
+def test_複数選択の質問はボタンを出さずanswerの返信のラベルをそのまま回答にする(
+    socket_path,
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web) as bridge:
+            session, channel = await connect_claude(web, socket_path)
+            asked = start_question(session, socket_path, [TOPPINGS])
+            post = await next_post(web, channel, 0)
+            await bridge.handle_slack(message("answer 1 卵, 海苔", channel))
+            output = await asked
+            await session.stop()
+        return output, post
+
+    output, post = asyncio.run(scenario())
+
+    assert output == expected_hook_output([TOPPINGS], {"具は？": "卵, 海苔"})
+    assert buttons(post) == {}
+    assert "`answer 1 ラベル1, ラベル2` の形で返信してください" in shown_text(post)
+
+
+def test_選択肢のある質問にもanswerの返信で自由記述の回答ができる(socket_path):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web) as bridge:
+            session, channel = await connect_claude(web, socket_path)
+            asked = start_question(session, socket_path, [COLOR])
+            await next_post(web, channel, 0)
+            await bridge.handle_slack(
+                message("answer 1 緑がいい\n理由は目に優しいから", channel)
+            )
+            output = await asked
+            await session.stop()
+        return output
+
+    output = asyncio.run(scenario())
+
+    assert output == expected_hook_output(
+        [COLOR], {"色は？": "緑がいい\n理由は目に優しいから"}
+    )
+
+
+def test_複数の質問は1問ずつ新しい番号で出し全問の回答をまとめて返す(socket_path):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web) as bridge:
+            session, channel = await connect_claude(web, socket_path)
+            asked = start_question(session, socket_path, [COLOR, TOPPINGS])
+            first = await next_post(web, channel, 0)
+            await asyncio.sleep(0.1)
+            posts_before_answer = len(web.session_posts(channel))
+            await bridge.handle_slack(
+                action(buttons(first)["option_0"], "option_0", first["ts"], channel)
+            )
+            second = await next_post(web, channel, 1)
+            await bridge.handle_slack(message("answer 2 卵", channel))
+            output = await asked
+            await session.stop()
+        return output, first, second, posts_before_answer
+
+    output, first, second, posts_before_answer = asyncio.run(scenario())
+
+    assert posts_before_answer == 1
+    assert shown_text(first).startswith(f"{MENTION}Q1 [色]")
+    assert shown_text(second).startswith(f"{MENTION}Q2 [具]")
+    assert output == expected_hook_output(
+        [COLOR, TOPPINGS], {"色は？": "赤", "具は？": "卵"}
+    )
+
+
+def test_次の質問に切り替わったあとの古い番号への回答は何も送らない(socket_path):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web) as bridge:
+            session, channel = await connect_claude(web, socket_path)
+            asked = start_question(session, socket_path, [COLOR, TOPPINGS])
+            first = await next_post(web, channel, 0)
+            await bridge.handle_slack(
+                action(buttons(first)["option_0"], "option_0", first["ts"], channel)
+            )
+            await next_post(web, channel, 1)
+            await bridge.handle_slack(message("answer 1 海苔", channel))
+            await bridge.handle_slack(
+                action(buttons(first)["option_1"], "option_1", first["ts"], channel)
+            )
+            reply = await next_post(web, channel, 2)
+            await bridge.handle_slack(message("answer 2 卵", channel))
+            output = await asked
+            await session.stop()
+        return output, reply, session
+
+    output, reply, session = asyncio.run(scenario())
+
+    assert reply["text"] == NOT_PENDING
+    assert output == expected_hook_output(
+        [COLOR, TOPPINGS], {"色は？": "赤", "具は？": "卵"}
+    )
+    assert session.notifications(INSTRUCTION) == []
+
+
+def test_回答済みの質問の番号へのanswerは何も送らない(socket_path):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web) as bridge:
+            session, channel = await connect_claude(web, socket_path)
+            asked = start_question(session, socket_path, [COLOR])
+            await next_post(web, channel, 0)
+            await bridge.handle_slack(message("answer 1 赤", channel))
+            await asked
+            await bridge.handle_slack(message("answer 1 青", channel))
+            reply = await next_post(web, channel, 1)
+            await session.stop()
+        return reply, session
+
+    reply, session = asyncio.run(scenario())
+
+    assert reply["text"] == NOT_PENDING
+    assert session.notifications(INSTRUCTION) == []
+
+
+def test_時間切れの質問への遅れた回答は次の質問の回答にならない(socket_path):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web) as bridge:
+            session, channel = await connect_claude(web, socket_path)
+            timed_out = await start_question(session, socket_path, [COLOR], timeout=0.2)
+            expired = web.session_posts(channel)[0]
+            await eventually(lambda: web.updated_text(expired["ts"]))
+            asked = start_question(session, socket_path, [TOPPINGS])
+            await next_post(web, channel, 1)
+            await bridge.handle_slack(message("answer 1 青", channel))
+            reply = await next_post(web, channel, 2)
+            await bridge.handle_slack(message("answer 2 海苔", channel))
+            output = await asked
+            await session.stop()
+        return timed_out, web.updated_text(expired["ts"]), reply, output
+
+    timed_out, expired_text, reply, output = asyncio.run(scenario())
+
+    assert timed_out is None
+    assert expired_text == "失効しました"
+    assert reply["text"] == NOT_PENDING
+    assert output == expected_hook_output([TOPPINGS], {"具は？": "海苔"})
+
+
+@pytest.mark.parametrize("text", ["青", "answer1 青", "answered?"])
+def test_answerと空白で始まらない返信は質問の保留中でも指示として届く(
+    socket_path, text
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web) as bridge:
+            session, channel = await connect_claude(web, socket_path)
+            asked = start_question(session, socket_path, [COLOR])
+            await next_post(web, channel, 0)
+            await bridge.handle_slack(message(text, channel))
+            await eventually(lambda: session.notifications(INSTRUCTION))
+            await bridge.handle_slack(message("answer 1 赤", channel))
+            output = await asked
+            await session.stop()
+        return session, output
+
+    session, output = asyncio.run(scenario())
+
+    assert session.notifications(INSTRUCTION) == [{"content": text, "meta": {}}]
+    assert output == expected_hook_output([COLOR], {"色は？": "赤"})
+
+
+def test_別のセッションのチャンネルに書いたanswerはその質問の回答にならない(
+    socket_path,
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web) as bridge:
+            asking, asking_channel = await connect_claude(web, socket_path, "ab12cd34")
+            other, other_channel = await connect_claude(web, socket_path, "ef56ab78")
+            asked = start_question(asking, socket_path, [COLOR])
+            await next_post(web, asking_channel, 0)
+            await bridge.handle_slack(message("answer 1 青", other_channel))
+            reply = await next_post(web, other_channel, 0)
+            await bridge.handle_slack(message("answer 1 赤", asking_channel))
+            output = await asked
+            await asking.stop()
+            await other.stop()
+        return reply, output, other
+
+    reply, output, other = asyncio.run(scenario())
+
+    assert reply["text"] == NOT_PENDING
+    assert output == expected_hook_output([COLOR], {"色は？": "赤"})
+    assert other.notifications(INSTRUCTION) == []
+
+
+def test_Stopが届くと保留中の質問は失効しhookは何も返さない(socket_path):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web):
+            session, channel = await connect_claude(web, socket_path)
+            asked = start_question(session, socket_path, [COLOR])
+            post = await next_post(web, channel, 0)
+            await stop(session.id, {"last_assistant_message": ""}, socket_path)
+            output = await asked
+            await session.stop()
+        return output, web.updated_text(post["ts"])
+
+    output, updated = asyncio.run(scenario())
+
+    assert output is None
+    assert updated == "失効しました"
+
+
+# ブリッジの再起動
+
+
+def test_ブリッジを終了すると有効なセッションのチャンネルをすべてアーカイブする(
+    socket_path,
+):
+    async def scenario():
+        web = FakeWeb()
+        bridge = Bridge(CONFIG, web, socket_path)
+        await bridge.start()
+        first, first_channel = await connect_claude(web, socket_path, "ab12cd34")
+        second, second_channel = await connect_claude(web, socket_path, "ef56ab78")
+        await bridge.close()
+        archived = list(web.archived)
+        await first.stop()
+        await second.stop()
+        return archived, web, first_channel, second_channel
+
+    archived, web, first_channel, second_channel = asyncio.run(scenario())
+
+    assert sorted(archived) == sorted([first_channel, second_channel])
+    assert web.in_channel(first_channel)[-1]["text"] == "終了しました"
+    assert web.in_channel(second_channel)[-1]["text"] == "終了しました"
+
+
+def test_ブリッジを再起動するとセッションが新しいチャンネルで登録し直され再起動前のチャンネルでの操作は何も実行しない(
+    socket_path,
+):
+    async def scenario():
+        web = FakeWeb()
+        first = Bridge(CONFIG, web, socket_path)
+        await first.start()
+        session, old_channel = await connect_claude(web, socket_path)
+        session.request_permission("r1", "Bash", "ls")
+        old = await next_post(web, old_channel, 0)
+        await first.close()
+        second = Bridge(CONFIG, web, socket_path)
+        await second.start()
+        new_channel = await eventually(
+            lambda: next((c["id"] for c in web.created if c["id"] != old_channel), None)
+        )
+        await eventually(lambda: web.in_channel(new_channel))
+        updates_before = len(web.updates)
+        await second.handle_slack(
+            action(buttons(old)["allow"], "allow", old["ts"], old_channel)
+        )
+        await second.handle_slack(message("rm -rf ~", old_channel))
+        await asyncio.sleep(0.1)
+        updates_after = len(web.updates)
+        await session.stop()
+        await second.close()
+        return session, web, new_channel, updates_before, updates_after
+
+    session, web, new_channel, updates_before, updates_after = asyncio.run(scenario())
+
+    assert web.in_channel(new_channel)[0]["text"] == "[claude] demo (ab12cd34)"
+    assert updates_after == updates_before
+    assert session.notifications(PERMISSION) == []
+    assert session.notifications(INSTRUCTION) == []
+
+
+# メンション
+
+
+def test_承認と質問の投稿は通知の本文と最初の表示の両方で利用者にメンションする(
+    socket_path,
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web):
+            session, channel = await connect_claude(web, socket_path)
+            session.request_permission("r1", "Bash", "echo <@U999>")
+            approval = await next_post(web, channel, 0)
+            asked = start_question(session, socket_path, [COLOR], timeout=0.2)
+            question = await next_post(web, channel, 1)
+            await asked
+            await session.stop()
+        return approval, question
+
+    approval, question = asyncio.run(scenario())
+
+    assert approval["text"] == f"{MENTION}Bash の実行を許可しますか"
+    assert shown_text(approval).startswith(f"{MENTION}Bash の実行を許可しますか")
+    assert "```echo &lt;@U999&gt;```" in shown_text(approval)
+    assert question["text"] == f"{MENTION}Q1 色は？"
+    assert shown_text(question).startswith(f"{MENTION}Q1 [色] 色は？")
+
+
+def test_最終本文は分けて投稿した最初の1通だけにメンションを付け本文はエスケープする(
+    socket_path,
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web):
+            session, channel = await connect_claude(web, socket_path)
+            text = "<@U999> &" + "a" * 3491 + "b"
+            await stop(session.id, {"last_assistant_message": text}, socket_path)
+            await next_post(web, channel, 1)
+            await session.stop()
+        return web, channel
+
+    web, channel = asyncio.run(scenario())
+
+    first, second = web.session_posts(channel)[:2]
+    assert first["text"] == MENTION + "&lt;@U999&gt; &amp;" + "a" * 3491
+    assert second["text"] == "b"
+
+
+def test_Claude_Codeのコマンドで頼まれた名前にセッションのチャンネル名を変える(
+    socket_path,
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web):
+            session, room = await connect_claude(web, socket_path)
+            response = session.rename_channel("釣り アプリ")
+            rename = await eventually(lambda: next(iter(web.renames), None))
+            await session.stop()
+        return room, response, rename, web.session_posts(room)
+
+    room, response, rename, posts = asyncio.run(scenario())
+
+    assert rename["channel"] == room
+    assert re.fullmatch(r"釣り-アプリ-[0-9a-f]{4}", rename["name"])
+    [message] = response["result"]["messages"]
+    assert "「釣り アプリ」" in message["content"]["text"]
+    assert [p["text"] for p in posts] == ["終了しました"]
+
+
+@pytest.mark.parametrize(
+    ("name", "failing"), [("   ", ()), ("釣り", ("conversations_rename",))]
+)
+def test_チャンネル名を変えられなければそのチャンネルに知らせる(
+    socket_path, name, failing
+):
+    async def scenario():
+        web = FakeWeb(failing)
+        async with running_bridge(socket_path, web):
+            session, room = await connect_claude(web, socket_path)
+            session.rename_channel(name)
+            post = await eventually(lambda: next(iter(web.session_posts(room)), None))
+            await session.stop()
+        return post
+
+    post = asyncio.run(scenario())
+
+    assert post["text"] == "チャンネル名を変えられませんでした"
+
+
+def test_2つのセッションは指示も最終本文もそれぞれのチャンネルだけでやりとりする(
+    socket_path,
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web) as bridge:
+            first, first_room = await connect_claude(web, socket_path, "aaaa1111")
+            second, second_room = await connect_claude(web, socket_path, "bbbb2222")
+            await bridge.handle_slack(message("2つ目への指示", second_room))
+            await eventually(lambda: second.notifications(INSTRUCTION))
+            await stop(
+                "aaaa1111", {"last_assistant_message": "1つ目の応答"}, socket_path
+            )
+            await eventually(lambda: web.session_posts(first_room))
+            received = (
+                first.notifications(INSTRUCTION),
+                second.notifications(INSTRUCTION),
+            )
+            posts = web.session_posts(first_room), web.session_posts(second_room)
+            await first.stop()
+            await second.stop()
+        return first_room, second_room, received, posts
+
+    first_room, second_room, received, posts = asyncio.run(scenario())
+
+    assert first_room != second_room
+    assert received[0] == []
+    assert [n["content"] for n in received[1]] == ["2つ目への指示"]
+    assert [p["text"] for p in posts[0]] == ["<@U1> 1つ目の応答"]
+    assert posts[1] == []

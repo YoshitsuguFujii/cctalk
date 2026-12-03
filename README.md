@@ -1,0 +1,215 @@
+# cctalk
+
+[日本語はこちら](README_jp.md)
+
+Remotely control your local Claude Code and Codex sessions from Slack. No SSH, VPN, or tunnels required.
+
+> **Status: experimental.** This is a personal tool, published in case it is useful to someone else. It lets Slack drive an agent that can run commands on your Mac, so read [Remaining risks](#remaining-risks) before using it. There is no support commitment, and it may break when Claude Code or Codex changes.
+
+`cctalk` is a small personal bridge for talking to Claude Code and Codex sessions running on your Mac from Slack.
+
+- Only sessions started with the dedicated commands (`cctalk claude` / `cctalk codex`) are visible from Slack
+- Each session gets its own private channel with just you and the bot, so you can tell parallel sessions apart by channel name, even on an iPhone
+- It does five things: list sessions (the channel list), send instructions, receive response text, answer questions, and approve or deny execution requests
+- It never reads the terminal screen or sends keystrokes. It uses only Claude Code's Channels and hooks, and Codex's app-server
+
+Verified with: macOS, Python 3.11 or newer, Claude Code 2.1.312, codex-cli 0.173.0. Channels is a research preview and app-server is experimental, so an update may break cctalk.
+
+The messages cctalk prints and posts are in Japanese. This document quotes them as they appear, with a translation.
+
+## Setup
+
+### 1. Create a Slack app
+
+Use a personal workspace that holds no work information.
+
+1. Open <https://api.slack.com/apps> and choose Create New App → From a manifest
+2. Pick the workspace. In the manifest input, select the YAML tab, paste the contents of this repository's `manifest.yaml`, and create the app
+3. Under Basic Information → App-Level Tokens, create a token with the `connections:write` scope (it starts with `xapp-`)
+4. Under Install App, install it to the workspace and note the Bot User OAuth Token (it starts with `xoxb-`)
+
+Look up these two IDs.
+
+| ID | Where to find it |
+|---|---|
+| Workspace ID (starts with `T`) | The `T...` part of the URL `https://app.slack.com/client/T.../...` when you open Slack in a browser |
+| Your user ID (starts with `U`) | Your profile → More → Copy member ID |
+
+### 2. Create the config file
+
+```sh
+mkdir -m 700 ~/.cctalk
+touch ~/.cctalk/config.toml
+chmod 600 ~/.cctalk/config.toml
+```
+
+Write these four keys to `~/.cctalk/config.toml`. The bridge refuses to start unless the file mode is 0600.
+
+```toml
+slack_bot_token = "xoxb-..."
+slack_app_token = "xapp-..."
+team_id = "T..."
+user_id = "U..."
+```
+
+### 3. Install
+
+```sh
+uv tool install /path/to/cctalk
+```
+
+## Usage
+
+Keep exactly one bridge running. If you start a second one while the first is running, it prints `ブリッジはすでに動いています` ("the bridge is already running") and exits.
+
+```sh
+cctalk bridge
+```
+
+On startup it prints `cctalk: Slack につながりました。止めるには Ctrl-C を押してください` ("connected to Slack; press Ctrl-C to stop"). It also prints one line when a session connects and when it ends.
+
+When you stop the bridge with Ctrl-C (SIGINT) or SIGTERM, it archives the channels of all running sessions before exiting. If it is killed (SIGKILL) or the Mac goes down, the channels remain. Archive them by hand in Slack. Writing in a leftover channel does nothing.
+
+Start the sessions you want to control remotely with the dedicated commands. Arguments are passed through to `claude` / `codex`.
+
+```sh
+cctalk claude
+cctalk codex
+```
+
+- `cctalk claude` shows a "Loading development channels" confirmation on every start. Press Enter to continue
+- When a session ends, cctalk posts `終了しました` ("ended") to its channel and archives it. After that it cannot be controlled from Slack
+- Sessions started the usual way with `claude` / `codex` are not visible from Slack
+
+## Working in Slack
+
+Starting a session creates a private channel named like `claude-<directory name>-<4 hex characters>` and invites you (`codex-...` for Codex). The first post is `[claude] <directory name> (<id>)`. That channel is where the session lives.
+
+| What you want | How |
+|---|---|
+| List sessions | Look at the channel list in Slack (there is one unarchived channel per running session) |
+| Send an instruction | Write in the session's channel (writing inside a thread works the same) |
+| Read responses | The final text of each turn is posted to the channel (including responses to instructions typed on the Mac) |
+| Answer a question | Press an option button. For free text and multi-select, write `answer <number> <answer>` (e.g. `answer 7 yes`, `answer 7 label1, label2`) |
+| Allow or deny execution | Press a button on the approval message |
+
+- Questions appear one at a time with a number such as `Q7`. `answer` only takes effect when the number matches the question currently shown and it is written in that session's channel
+- A post that does not start with `answer ` is treated as an instruction, even while a question is open
+- The bridge accepts only posts and button presses from the configured workspace and user, in the channel of a running session. Everything else is silently dropped
+- A Claude Code question falls back to the terminal dialog if left unanswered for 10 minutes. While it is waiting, you cannot answer it in the terminal
+- Approvals are one at a time. There is no "always allow"
+
+### Using skills and commands from Slack
+
+Slack treats a post starting with `/` as its own command, so writing `/skill-name` never reaches the channel.
+
+- Ask for a skill in plain words, such as "use the keybindings-help skill". Claude Code invokes it by itself
+- Skills set to run only when the user types them (`disable-model-invocation`) and built-in commands (`/clear`, `/compact`, `/model`, and so on) cannot be run from Slack. Type those in the terminal
+
+### Renaming a channel
+
+In the Claude Code conversation, type the following (it shows up in the suggestions once you type `/cctalk`).
+
+```
+/mcp__cctalk__rename fishing-app
+```
+
+- The channel becomes `fishing-app-<4 hex characters>`. The suffix keeps the name from colliding with archived channels
+- The name cannot contain spaces (anything after a space is ignored). Uppercase letters are lowercased and symbols become `-`
+- Claude Code replies with a short message (the command's result enters the conversation). That reply is posted to Slack too
+- Codex has no such command. Rename the channel by hand in Slack. A channel renamed by hand keeps working
+
+### Notifications
+
+By default a private channel notifies you only when you are mentioned. cctalk puts a mention of you (`@you`) at the start of posts that need a reply. Push notifications reach your iPhone only for those posts.
+
+- Mentioned: questions, approvals, the final text of each turn (only the first post when a long text is split), notices such as `端末で対応してください` ("please handle this in the terminal"), and the notice that a Codex session can no longer be controlled
+- Not mentioned: the session title, `終了しました` ("ended"), and replies to your own posts (such as "no pending question with that number")
+
+### What you cannot approve from Slack
+
+Buttons appear only for requests whose content can be shown in full, exactly as written. For the following, cctalk only posts `端末で対応してください` ("please handle this in the terminal"), so answer on the Mac.
+
+- Claude Code tools other than Bash (Write, Edit, MCP tools, and so on)
+- Requests whose display exceeds 3000 characters, contains elisions or redactions, or contains three backticks
+- Codex requests involving network permission or additional permissions, and questions asking for secret input
+
+### How approvals are displayed
+
+- A Claude Code Bash approval shows the command as Claude Code formats it for display. It can differ from the real command in two ways
+  - Two or more consecutive spaces are collapsed into one (e.g. `echo 'a   b'` is shown as `echo 'a b'`)
+  - Invisible characters such as zero-width characters are replaced with a single space
+- Newlines and tabs are shown as the characters `\n` and `\t`
+- If the number of spaces or invisible characters might matter in a command, check it in the terminal before answering
+- A Codex approval shows the string received from Codex as is. No buttons appear for requests containing invisible characters or characters that change text direction
+
+### Notes on Codex
+
+- Only the one thread open in the TUI can be controlled. If you switch threads in the TUI with `/new` or `/resume`, Slack shows `起動し直してください` ("please restart") and the session can no longer be controlled. Restart `cctalk codex`
+- `cctalk codex` starts an app-server dedicated to the session. It does not touch Codex's shared daemon
+- If your Codex config routes approvals to automatic review (such as `approvals_reviewer = "guardian_subagent"` in `~/.codex/config.toml`), approvals never reach a human and do not appear in Slack. Start sessions you want to approve from Slack with `cctalk codex -c approvals_reviewer=user`
+- If `cctalk codex` is killed (SIGKILL), the app-server process may be left behind. It cannot be controlled from Slack, but stop it by hand if it bothers you
+
+## Slack app permissions
+
+`manifest.yaml` requests these three bot scopes. The only events received are messages in private channels (`message.groups`) and button presses.
+
+| Scope | Used for |
+|---|---|
+| `chat:write` | Posting, and rewriting approval and question messages |
+| `groups:write` | Creating session channels, inviting you, renaming, and archiving |
+| `groups:history` | Receiving what you write in session channels (only private channels the bot is a member of) |
+
+## What is sent to Slack
+
+For the sessions you enable, cctalk sends:
+
+- The final text of each turn. If the agent quotes file contents or secrets in its response, they are sent as part of that text
+- Questions and their options
+- Approval contents: commands and file-change diffs. Codex approvals also include the full working directory path, which contains your macOS user name
+- The name of the working directory (in the channel name and the first post)
+
+It does not send the terminal screen, tool output, or files as attachments.
+
+Do not start work sessions with `cctalk claude` / `cctalk codex`.
+
+## Remaining risks
+
+- **Slack account takeover**: an attacker can send instructions to enabled sessions and approve requests. While a session is enabled, commands can be run with that session's permissions. Turn on two-factor authentication in Slack and start sessions only when you need them
+  - The approval buttons are the last safeguard. Do not combine cctalk with options that skip approvals (such as `--dangerously-skip-permissions`, auto mode, or Codex settings that never ask). With those, whatever is written in Slack runs without anyone confirming it
+  - cctalk itself has no feature to start a session or change permission settings. But an approved command runs with your permissions, so someone who can approve commands can do those things through a command
+- **Token theft**: an agent running as the same macOS user may be able to read `~/.cctalk/config.toml`. cctalk has no secret management of its own. You can narrow this with the tools' official permission controls (below)
+  - A leaked bot token allows reading the private channels the bot is in (session channels, including archived ones), posting as the bot, and creating, renaming, and archiving private channels. It does not allow instructions or approvals in your name (the bridge accepts only events Slack delivers as your own actions)
+  - A leaked app token (`xapp-`) lets someone open their own connection to receive the app's events. Slack spreads events across connections, so some of your posts and button presses could be read by them and never reach the bridge. It does not let them send events to the bridge
+  - If either token leaks, regenerate it in the Slack app settings
+- **Dependence on experimental features**: cctalk stops working if the Channels or app-server specifications change
+
+### Example settings to keep agents from reading the tokens
+
+cctalk does not apply these for you.
+
+Claude Code (`~/.claude/settings.json` and similar). This denies the Read tool and `cat`. It does not stop reads from arbitrary programs (such as `python3 -c`).
+
+```json
+{"permissions": {"deny": ["Read(//Users/<you>/.cctalk/**)"]}}
+```
+
+Codex. The default sandbox does not restrict reads. Setting the path to `"none"` in a permission profile blocks reads at the OS level (check with `codex sandbox -P <name>`).
+
+```toml
+[permissions.<name>.filesystem]
+":root" = "read"
+"/Users/<you>/.cctalk" = "none"
+```
+
+## Development
+
+```sh
+uv sync
+uv run pytest
+uv run ruff check .
+```
+
+## License
+
+[MIT](LICENSE)

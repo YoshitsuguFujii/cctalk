@@ -1,0 +1,273 @@
+import json
+import os
+import re
+import shlex
+import signal
+import socket
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+from cctalk import config
+from cctalk.__main__ import main
+
+FAKE_CLAUDE = """#!/bin/sh
+printf '%s\\n' "$@" > "$RECORD/argv"
+cp "$2" "$RECORD/mcp.json"
+cp "$4" "$RECORD/settings.json"
+exit 3
+"""
+
+
+@pytest.fixture
+def record(home, tmp_path, monkeypatch):
+    """実物の claude の代わりに、受け取った引数と設定ファイルを記録して終わる偽物を PATH の先頭に置く。"""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "claude"
+    fake.write_text(FAKE_CLAUDE)
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
+    monkeypatch.setenv("RECORD", str(tmp_path))
+    return tmp_path
+
+
+def launch(*args):
+    with pytest.raises(SystemExit) as exited:
+        main(["claude", *args])
+    return exited.value.code
+
+
+def test_cctalk_claudeはセッション専用の設定ファイルとchannelを指定し利用者の引数を後ろに付けてclaudeを起動する(
+    record,
+):
+    launch("--resume", "abc")
+
+    argv = (record / "argv").read_text().splitlines()
+    session_id = argv[1].split("/")[-2]
+    assert re.fullmatch(r"[0-9a-f]{8}", session_id)
+    assert argv[0] == "--mcp-config"
+    assert argv[2] == "--settings"
+    assert argv[4:] == [
+        "--dangerously-load-development-channels",
+        "server:cctalk",
+        "--resume",
+        "abc",
+    ]
+    assert argv[1].endswith(f"/.cctalk/run/{session_id}/mcp.json")
+    assert argv[3].endswith(f"/.cctalk/run/{session_id}/settings.json")
+
+
+def test_mcp_jsonにはそのセッションのchannelだけを登録する(record):
+    launch()
+
+    session_id = (record / "argv").read_text().splitlines()[1].split("/")[-2]
+    mcp = json.loads((record / "mcp.json").read_text())
+    assert mcp == {
+        "mcpServers": {
+            "cctalk": {
+                "command": sys.executable,
+                "args": ["-I", "-m", "cctalk", "channel", session_id],
+            },
+        }
+    }
+
+
+def test_settings_jsonには質問のhookとStopのhookだけを足す(record):
+    launch()
+
+    session_id = (record / "argv").read_text().splitlines()[1].split("/")[-2]
+    hooks = json.loads((record / "settings.json").read_text())["hooks"]
+    assert set(hooks) == {"PreToolUse", "Stop"}
+    [ask_entry] = hooks["PreToolUse"]
+    assert ask_entry["matcher"] == "AskUserQuestion"
+    [ask] = ask_entry["hooks"]
+    assert ask["timeout"] == 660
+    assert shlex.split(ask["command"]) == [
+        sys.executable,
+        "-I",
+        "-m",
+        "cctalk",
+        "hook",
+        "ask",
+        session_id,
+    ]
+    [stop_entry] = hooks["Stop"]
+    [stop] = stop_entry["hooks"]
+    assert shlex.split(stop["command"]) == [
+        sys.executable,
+        "-I",
+        "-m",
+        "cctalk",
+        "hook",
+        "stop",
+        session_id,
+    ]
+
+
+def test_claudeが終わるとセッションの設定ファイルを消しclaudeの終了コードで終わる(
+    record, home
+):
+    code = launch()
+
+    assert code == 3
+    assert list((home / ".cctalk" / "run").iterdir()) == []
+
+
+# cctalk codex
+
+CCTALK = [sys.executable, "-I", "-m", "cctalk"]
+FAKE_CODEX = f"""#!{sys.executable} -I
+import os, signal, socket, sys, time
+from pathlib import Path
+
+record = Path(os.environ["RECORD"])
+args = sys.argv[1:]
+if args[0] == "app-server":
+    path = args[2].removeprefix("unix://")
+    (record / "server-argv").write_text("\\n".join(args))
+
+    def stop(number, frame):
+        os.unlink(path)
+        (record / "server-stopped").write_text(signal.Signals(number).name)
+        sys.exit(0)
+
+    signal.signal(signal.SIGINT, stop)
+    time.sleep(0.3)  # 起動してからソケットができるまでの間
+    listener = socket.socket(socket.AF_UNIX)
+    listener.bind(path)
+    listener.listen()
+    while True:
+        signal.pause()
+else:
+    path = args[1].removeprefix("unix://")
+    (record / "socket-ready").write_text(str(os.path.exists(path)))
+    (record / "tui-argv").write_text("\\n".join(args))
+    while not (record / "quit").exists():
+        time.sleep(0.05)
+    sys.exit(3)
+"""
+
+
+@dataclass
+class CodexRun:
+    process: subprocess.Popen
+    bridge: socket.socket
+    record: Path
+    work: Path
+
+    def accept_register(self) -> tuple[socket.socket, dict]:
+        connection, _ = self.bridge.accept()
+        connection.settimeout(10)
+        with connection.makefile("rb") as stream:
+            return connection, json.loads(stream.readline())
+
+    def recorded(self, name: str) -> str:
+        path = self.record / name
+        deadline = time.monotonic() + 10
+        while not path.exists():
+            assert time.monotonic() < deadline, f"{name} が記録されませんでした"
+            time.sleep(0.05)
+        return path.read_text()
+
+
+@pytest.fixture
+def codex_run(home, tmp_path, monkeypatch):
+    """実物の codex の代わりに、app-server と TUI のふりをして記録を残す偽物を PATH の先頭に置き、
+    ブリッジの代わりに bridge.sock で待ち受けて、cctalk codex を子プロセスで起動する。"""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "codex"
+    fake.write_text(FAKE_CODEX)
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
+    monkeypatch.setenv("RECORD", str(tmp_path))
+    work = tmp_path / "work"
+    work.mkdir()
+    bridge = socket.socket(socket.AF_UNIX)
+    bridge.bind(str(config.bridge_socket()))
+    bridge.listen()
+    bridge.settimeout(10)
+    process = subprocess.Popen(
+        [*CCTALK, "codex", "--model", "o3"], cwd=work, stdin=subprocess.DEVNULL
+    )
+    yield CodexRun(process, bridge, tmp_path, work)
+    (tmp_path / "quit").write_text("")
+    process.wait(10)
+    bridge.close()
+
+
+def test_cctalk_codexはセッション専用のapp_serverを起動しソケットができてから利用者の引数を付けてTUIを起動する(
+    codex_run, home
+):
+    _, register = codex_run.accept_register()
+
+    session_id = register["id"]
+    socket_path = home / ".cctalk" / "codex" / f"{session_id}.sock"
+    assert re.fullmatch(r"[0-9a-f]{8}", session_id)
+    assert codex_run.recorded("server-argv").splitlines() == [
+        "app-server",
+        "--listen",
+        f"unix://{socket_path}",
+    ]
+    assert codex_run.recorded("tui-argv").splitlines() == [
+        "--remote",
+        f"unix://{socket_path}",
+        "--model",
+        "o3",
+    ]
+    assert codex_run.recorded("socket-ready") == "True"
+
+
+def test_cctalk_codexは作業ディレクトリとapp_serverのソケットを添えてブリッジに登録する(
+    codex_run, home
+):
+    _, register = codex_run.accept_register()
+
+    assert register == {
+        "type": "register",
+        "kind": "codex",
+        "id": register["id"],
+        "cwd": str(codex_run.work.resolve()),
+        "socket": str(home / ".cctalk" / "codex" / f"{register['id']}.sock"),
+    }
+
+
+def test_ブリッジとの接続が切れるとつなぎ直して登録し直す(codex_run):
+    first, register = codex_run.accept_register()
+    first.close()
+
+    _, again = codex_run.accept_register()
+
+    assert again == register
+
+
+def test_TUIが終わるとapp_serverを終了させソケットを消しTUIの終了コードで終わる(
+    codex_run,
+):
+    _, register = codex_run.accept_register()
+    codex_run.recorded("tui-argv")
+
+    (codex_run.record / "quit").write_text("")
+
+    assert codex_run.process.wait(10) == 3
+    assert codex_run.recorded("server-stopped") == "SIGINT"
+    assert not Path(register["socket"]).exists()
+
+
+@pytest.mark.parametrize("number", [signal.SIGHUP, signal.SIGTERM, signal.SIGINT])
+def test_cctalk_codexがシグナルを受けるとapp_serverを終了させソケットを消す(
+    codex_run, number
+):
+    _, register = codex_run.accept_register()
+    codex_run.recorded("tui-argv")
+
+    os.kill(codex_run.process.pid, number)
+
+    assert codex_run.process.wait(10) == 128 + number
+    assert codex_run.recorded("server-stopped") == "SIGINT"
+    assert not Path(register["socket"]).exists()

@@ -1,0 +1,493 @@
+import asyncio
+import json
+import os
+import re
+import secrets
+import signal
+import sys
+import traceback
+from dataclasses import dataclass, replace
+from functools import partial
+from pathlib import Path
+
+from cctalk.claude_side import LINE_LIMIT, answerable_from_slack, send_line
+from cctalk.codex_side import CodexConnection
+from cctalk.config import (
+    Config,
+    ConfigError,
+    bridge_socket,
+    codex_socket,
+    config_path,
+    ensure_home,
+    load_config,
+)
+from cctalk.slack import (
+    Action,
+    Message,
+    OwnerGate,
+    Slack,
+    approval_blocks,
+    channel_name,
+    decided_blocks,
+    question_blocks,
+    renamed_channel,
+)
+
+ANSWER = re.compile(r"answer (\d+) (.+)", re.DOTALL)
+SESSION_ID = re.compile(r"[0-9a-f]{8}")
+BEHAVIORS = ("allow", "deny")
+
+
+@dataclass
+class Session:
+    id: str
+    kind: str
+    name: str
+    channel: str
+    writer: asyncio.StreamWriter
+    task: asyncio.Task
+    codex: CodexConnection | None = None
+
+    @property
+    def title(self) -> str:
+        return f"[{self.kind}] {self.name} ({self.id})"
+
+
+@dataclass(frozen=True)
+class Pending:
+    key: str
+    session_id: str
+    channel: str
+    kind: str
+    message_ts: str | None
+    request_id: str | int | None = None
+    number: int = 0
+    questions: tuple = ()
+    answers: tuple = ()
+    reply: asyncio.Future | None = None
+    body: str = ""
+
+    @property
+    def question(self) -> dict:
+        return self.questions[len(self.answers)]
+
+
+class AlreadyRunning(Exception):
+    pass
+
+
+async def _accepts_connections(socket_path: Path) -> bool:
+    try:
+        _, writer = await asyncio.open_unix_connection(socket_path)
+    except OSError:
+        return False
+    writer.close()
+    return True
+
+
+SLACK_REQUESTS = ("events_api", "interactive")
+
+
+def bridge_main() -> None:
+    try:
+        config = load_config(config_path())
+    except ConfigError as error:
+        sys.exit(f"cctalk: {error}")
+    try:
+        asyncio.run(_run(config))
+    except AlreadyRunning:
+        sys.exit(
+            "cctalk: ブリッジはすでに動いています。起動するのは1つだけにしてください"
+        )
+
+
+async def _run(config: Config) -> None:
+    from slack_sdk import WebClient
+    from slack_sdk.socket_mode import SocketModeClient
+
+    ensure_home()
+    bridge = Bridge(config, WebClient(token=config.slack_bot_token), bridge_socket())
+    await bridge.start()
+    client = SocketModeClient(app_token=config.slack_app_token)
+    client.socket_mode_request_listeners.append(
+        socket_mode_listener(bridge, asyncio.get_running_loop())
+    )
+    client.connect()
+    _report("Slack につながりました。止めるには Ctrl-C を押してください")
+    await _until_signalled()
+    _report("有効なセッションのチャンネルをアーカイブして終了します")
+    client.close()
+    await bridge.close()
+
+
+def _report(text: str) -> None:
+    print(f"cctalk: {text}", flush=True)
+
+
+async def _until_signalled() -> None:
+    stopping = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(signum, stopping.set)
+    await stopping.wait()
+
+
+def socket_mode_listener(bridge: "Bridge", loop: asyncio.AbstractEventLoop):
+    def on_request(client, request) -> None:
+        client.send_socket_mode_response({"envelope_id": request.envelope_id})
+        if request.type in SLACK_REQUESTS:
+            # slack_sdk は別スレッドから呼ぶ。ブリッジの状態はイベントループの中だけで触る
+            asyncio.run_coroutine_threadsafe(bridge.handle_slack(request.payload), loop)
+
+    return on_request
+
+
+class Bridge:
+    def __init__(self, config: Config, web, socket_path: Path) -> None:
+        self._gate = OwnerGate(config)
+        self._slack = Slack(web, config.user_id)
+        self._socket = socket_path
+        self._server: asyncio.Server | None = None
+        self._sessions: dict[str, Session] = {}
+        self._pending: dict[str, Pending] = {}
+        self._question_number = 0
+        self._refused: set[str] = set()
+
+    async def start(self) -> None:
+        # 動いているブリッジのソケットを消すと、そのブリッジに hook がつながらなくなり、本文と質問が届かなくなる
+        if await _accepts_connections(self._socket):
+            raise AlreadyRunning
+        self._socket.unlink(missing_ok=True)
+        self._server = await asyncio.start_unix_server(
+            self._on_connection, self._socket, limit=LINE_LIMIT
+        )
+        os.chmod(self._socket, 0o600)
+
+    async def close(self) -> None:
+        if self._server is not None:
+            self._server.close()
+        sessions = list(self._sessions.values())
+        for session in sessions:
+            session.writer.close()
+        await asyncio.gather(*(s.task for s in sessions), return_exceptions=True)
+
+    async def handle_slack(self, payload: dict) -> None:
+        try:
+            channels = {s.channel: s for s in self._sessions.values()}
+            incoming = self._gate.admit(payload, channels)
+            if isinstance(incoming, Message):
+                await self._on_message(channels[incoming.channel], incoming.text)
+            elif isinstance(incoming, Action):
+                await self._on_action(incoming)
+        except Exception:  # noqa: BLE001 1件の処理の失敗でブリッジを止めない
+            traceback.print_exc(file=sys.stderr)
+
+    async def _on_connection(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        try:
+            first = json.loads(await reader.readline() or b"{}")
+            handler = {
+                "register": self._serve_session,
+                "question": self._serve_question,
+                "stop": self._on_stop,
+            }
+            if first.get("type") in handler:
+                await handler[first["type"]](first, reader, writer)
+        except Exception:  # noqa: BLE001 1件の処理の失敗でブリッジを止めない
+            traceback.print_exc(file=sys.stderr)
+        finally:
+            writer.close()
+
+    async def _serve_session(
+        self, register: dict, reader: asyncio.StreamReader, writer
+    ) -> None:
+        session = await self._open_session(register, writer)
+        if session is None:
+            return
+        self._sessions[session.id] = session
+        await self._slack.post(session.channel, session.title)
+        try:
+            if session.codex is None:
+                await self._serve_claude(session, reader)
+            else:
+                await self._serve_codex(session, reader)
+        finally:
+            await self._end_session(session)
+
+    async def _open_session(self, register: dict, writer) -> Session | None:
+        kind, session_id = register.get("kind"), str(register.get("id"))
+        if kind not in ("claude", "codex") or not SESSION_ID.fullmatch(session_id):
+            return None
+        app_socket = codex_socket(session_id)
+        # 登録で渡されたパスへそのままつなぐと、共有 daemon など cctalk codex のものでない app-server を操作できてしまう
+        if kind == "codex" and Path(register.get("socket", "")) != app_socket:
+            return None
+        # つなぎ直しのたびに作り直すと、失敗が続く間チャンネルを作り続けてしまう
+        if session_id in self._refused or session_id in self._sessions:
+            return None
+        name = Path(register["cwd"]).name
+        slack_name = channel_name(kind, name)
+        channel = await self._slack.open_channel(slack_name)
+        if channel is None:
+            self._refused.add(session_id)
+            return None
+        session = Session(
+            session_id, kind, name, channel, writer, asyncio.current_task()
+        )
+        if kind == "codex":
+            session.codex = CodexConnection(
+                app_socket, partial(self._on_codex_event, session)
+            )
+        _report(f"{session.title} がつながりました（#{slack_name}）")
+        return session
+
+    async def _serve_claude(
+        self, session: Session, reader: asyncio.StreamReader
+    ) -> None:
+        async for line in reader:
+            message = json.loads(line)
+            if message.get("type") == "permission_request":
+                await self._on_permission_request(session, message)
+            elif message.get("type") == "rename":
+                await self._rename(session, str(message.get("name") or ""))
+
+    async def _rename(self, session: Session, wanted: str) -> None:
+        name = renamed_channel(wanted)
+        # 成功したときは Slack が名前の変更をチャンネルに表示するので、ここでは投稿しない
+        if name is not None and await self._slack.rename(session.channel, name):
+            _report(f"{session.title} のチャンネル名を #{name} に変えました")
+        else:
+            await self._slack.post(
+                session.channel, "チャンネル名を変えられませんでした"
+            )
+
+    async def _serve_codex(
+        self, session: Session, reader: asyncio.StreamReader
+    ) -> None:
+        """app-server とつなぐのは、cctalk codex の登録の接続がある間だけ。"""
+        relay = asyncio.create_task(self._relay_codex(session.codex))
+        try:
+            await reader.read()
+        finally:
+            relay.cancel()
+            await asyncio.gather(relay, return_exceptions=True)
+
+    async def _relay_codex(self, codex: CodexConnection) -> None:
+        try:
+            await codex.run()
+        except Exception:  # noqa: BLE001 app-server の失敗でブリッジを止めない
+            traceback.print_exc(file=sys.stderr)
+
+    async def _on_codex_event(self, session: Session, event: dict) -> None:
+        kind, request_id = event["type"], event.get("request_id")
+        if kind == "detached":
+            await self._expire_session(session.id)
+        if kind == "text":
+            await self._slack.post_final(session.channel, event["text"])
+        elif kind == "notice":
+            await self._slack.post(session.channel, event["text"])
+        elif kind in ("terminal", "detached"):
+            await self._slack.post(session.channel, event["text"], mention=True)
+        elif kind == "approval":
+            await self._post_approval(
+                session, event["title"], event["body"], request_id
+            )
+        elif kind == "question":
+            questions = tuple(event["questions"])
+            await self._show_question(
+                Pending(
+                    "",
+                    session.id,
+                    session.channel,
+                    "question",
+                    None,
+                    request_id,
+                    questions=questions,
+                )
+            )
+        elif kind == "resolved":
+            await self._expire(
+                lambda p: p.session_id == session.id and p.request_id == request_id,
+                "回答済み",
+            )
+
+    async def _end_session(self, session: Session) -> None:
+        if self._sessions.get(session.id) is session:
+            del self._sessions[session.id]
+        await self._expire_session(session.id)
+        _report(f"{session.title} が終了しました")
+        await self._slack.post(session.channel, "終了しました")
+        await self._slack.archive(session.channel)
+
+    async def _on_permission_request(self, session: Session, request: dict) -> None:
+        tool, preview = (
+            request.get("tool_name") or "",
+            request.get("input_preview") or "",
+        )
+        if not answerable_from_slack(tool, preview):
+            await self._slack.post(
+                session.channel, f"{tool} の承認は端末で対応してください", mention=True
+            )
+            return
+        await self._post_approval(
+            session, f"{tool} の実行を許可しますか", preview, request.get("request_id")
+        )
+
+    async def _post_approval(
+        self, session: Session, title: str, body: str, request_id: str | int
+    ) -> None:
+        key = secrets.token_hex(16)
+        blocks = approval_blocks(title, body, key)
+        ts = await self._slack.post(session.channel, title, blocks, mention=True)
+        self._pending[key] = Pending(
+            key,
+            session.id,
+            session.channel,
+            "approval",
+            ts,
+            request_id=request_id,
+            body=body,
+        )
+
+    async def _serve_question(
+        self, request: dict, reader: asyncio.StreamReader, writer
+    ) -> None:
+        session = self._sessions.get(request.get("id"))
+        questions = tuple(request.get("questions") or ())
+        if session is None or not questions:
+            return
+        reply = asyncio.get_running_loop().create_future()
+        await self._show_question(
+            Pending(
+                "",
+                session.id,
+                session.channel,
+                "question",
+                None,
+                questions=questions,
+                reply=reply,
+            )
+        )
+        hangup = asyncio.ensure_future(reader.read())
+        await asyncio.wait({reply, hangup}, return_when=asyncio.FIRST_COMPLETED)
+        hangup.cancel()
+        if reply.done() and not reply.cancelled():
+            await send_line(writer, {"type": "answers", "answers": reply.result()})
+        else:
+            await self._expire(lambda p: p.reply is reply)
+
+    async def _on_stop(self, request: dict, reader, writer) -> None:
+        session = self._sessions.get(request.get("id"))
+        if session is None:
+            return
+        await self._expire_session(session.id)
+        if request.get("text"):
+            await self._slack.post_final(session.channel, request["text"])
+
+    async def _on_message(self, session: Session, text: str) -> None:
+        if text.startswith("answer "):
+            await self._on_answer(session, text)
+        elif session.codex is not None:
+            await session.codex.start_turn(text)
+        else:
+            await send_line(session.writer, {"type": "message", "text": text})
+
+    async def _on_answer(self, session: Session, text: str) -> None:
+        match = ANSWER.fullmatch(text)
+        number = int(match[1]) if match else None
+        pending = next(
+            (
+                p
+                for p in self._pending.values()
+                if p.kind == "question" and p.number == number
+            ),
+            None,
+        )
+        if pending is None or pending.session_id != session.id:
+            await self._slack.post(
+                session.channel, "その番号の質問は保留中ではありません"
+            )
+            return
+        await self._answer(pending, match[2].strip())
+
+    async def _on_action(self, action: Action) -> None:
+        pending = self._pending.get(action.key)
+        if pending is None:
+            await self._slack.update(action.channel, action.message_ts, "失効しました")
+        elif pending.kind == "approval" and action.choice in BEHAVIORS:
+            await self._decide(pending, action.choice)
+        elif pending.kind == "question":
+            label = _option_label(pending.question, action.choice)
+            if label is not None:
+                await self._answer(pending, label)
+
+    async def _decide(self, pending: Pending, behavior: str) -> None:
+        del self._pending[pending.key]
+        session = self._sessions[pending.session_id]
+        if session.codex is not None:
+            await session.codex.decide(pending.request_id, behavior)
+        else:
+            await send_line(
+                session.writer,
+                {
+                    "type": "permission",
+                    "request_id": pending.request_id,
+                    "behavior": behavior,
+                },
+            )
+        result = "許可しました" if behavior == "allow" else "拒否しました"
+        await self._slack.update(
+            pending.channel,
+            pending.message_ts,
+            result,
+            decided_blocks(result, pending.body),
+        )
+
+    async def _answer(self, pending: Pending, answer: str) -> None:
+        del self._pending[pending.key]
+        await self._slack.update(
+            pending.channel, pending.message_ts, f"Q{pending.number} 回答: {answer}"
+        )
+        answered = replace(pending, answers=(*pending.answers, answer))
+        if len(answered.answers) < len(answered.questions):
+            await self._show_question(answered)
+        else:
+            await self._reply(answered)
+
+    async def _reply(self, pending: Pending) -> None:
+        session = self._sessions[pending.session_id]
+        if session.codex is not None:
+            await session.codex.answer(
+                pending.request_id, pending.questions, pending.answers
+            )
+            return
+        texts = [question["question"] for question in pending.questions]
+        pending.reply.set_result(dict(zip(texts, pending.answers, strict=True)))
+
+    async def _show_question(self, pending: Pending) -> None:
+        self._question_number += 1
+        key = secrets.token_hex(16)
+        number = self._question_number
+        text = f"Q{number} {pending.question.get('question', '')}"
+        blocks = question_blocks(number, pending.question, key)
+        ts = await self._slack.post(pending.channel, text, blocks, mention=True)
+        self._pending[key] = replace(pending, key=key, number=number, message_ts=ts)
+
+    async def _expire_session(self, session_id: str) -> None:
+        await self._expire(lambda p: p.session_id == session_id)
+
+    async def _expire(self, condition, text: str = "失効しました") -> None:
+        for pending in [p for p in self._pending.values() if condition(p)]:
+            del self._pending[pending.key]
+            if pending.reply is not None:
+                pending.reply.cancel()
+            await self._slack.update(pending.channel, pending.message_ts, text)
+
+
+def _option_label(question: dict, choice: str) -> str | None:
+    options = question.get("options") or []
+    index = choice.removeprefix("option_")
+    if question.get("multiSelect") or not index.isdigit() or int(index) >= len(options):
+        return None
+    return options[int(index)].get("label")
