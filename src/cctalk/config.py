@@ -1,3 +1,4 @@
+import os
 import stat
 import tomllib
 from dataclasses import dataclass, field
@@ -57,3 +58,11 @@ def load_config(path: Path) -> Config:
     if missing:
         raise ConfigError(f"設定ファイルにキーが足りません: {', '.join(missing)}")
     return Config(**{key: data[key] for key in KEYS})
+
+
+def write_config(path: Path, values: dict[str, str]) -> None:
+    text = "".join(f'{key} = "{values[key]}"\n' for key in KEYS)
+    # 作ってから権限を絞ると、その間はほかの利用者にも読める。すでにあるファイルは上書きしない
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w") as f:
+        f.write(text)

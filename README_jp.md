@@ -31,24 +31,7 @@ Slack から、Mac で動いている Claude Code と Codex に話しかける�
 | ワークスペース ID（`T` で始まる） | ブラウザで Slack を開いたときの URL `https://app.slack.com/client/T.../...` の `T...` |
 | 自分のユーザー ID（`U` で始まる） | 自分のプロフィール → その他 → メンバー ID をコピー |
 
-### 2. 設定ファイルを置く
-
-```sh
-mkdir -m 700 ~/.cctalk
-touch ~/.cctalk/config.toml
-chmod 600 ~/.cctalk/config.toml
-```
-
-`~/.cctalk/config.toml` に次の4つを書きます。権限が 0600 でないと、ブリッジは起動しません。
-
-```toml
-slack_bot_token = "xoxb-..."
-slack_app_token = "xapp-..."
-team_id = "T..."
-user_id = "U..."
-```
-
-### 3. インストールする
+### 2. インストールする
 
 [uv](https://docs.astral.sh/uv/) が必要です。
 
@@ -57,6 +40,23 @@ uv tool install git+https://github.com/YoshitsuguFujii/cctalk
 ```
 
 更新するときは `uv tool upgrade cctalk` を実行します。手元に clone したソースから入れる場合は、そのフォルダで `uv tool install .` を使います。
+
+### 3. 設定ファイルを作る
+
+```sh
+cctalk init
+```
+
+トークン2つと ID 2つを聞かれます。答えると、`~/.cctalk/config.toml` が権限 0600 で作られます。トークンの入力は画面に出ません。形の合わない値（`xoxb-` で始まらないトークンなど）は、聞き直されます。設定ファイルがすでにあるときは、上書きせずに止まります。
+
+手で書く場合は、`~/.cctalk`（権限 0700）と `~/.cctalk/config.toml`（権限 0600）を作り、次の4つを書きます。権限が 0600 でないと、ブリッジは起動しません。
+
+```toml
+slack_bot_token = "xoxb-..."
+slack_app_token = "xapp-..."
+team_id = "T..."
+user_id = "U..."
+```
 
 ## 使い方
 

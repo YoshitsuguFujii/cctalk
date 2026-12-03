@@ -2,10 +2,11 @@ import sys
 
 from cctalk.bridge import bridge_main
 from cctalk.claude_side import channel_main, hook_main
+from cctalk.init import init_main
 from cctalk.launch import run_claude, run_codex
 
 USAGE = (
-    "usage: cctalk bridge | cctalk claude [claude の引数...] | cctalk codex [codex の引数...]"
+    "usage: cctalk init | cctalk bridge | cctalk claude [claude の引数...] | cctalk codex [codex の引数...]"
     " | cctalk channel <id> | cctalk hook <ask|stop> <id>"
 )
 
@@ -13,7 +14,9 @@ USAGE = (
 def main(argv: list[str] | None = None) -> None:
     args = sys.argv[1:] if argv is None else argv
     command, rest = (args[0], args[1:]) if args else ("", [])
-    if command == "bridge" and not rest:
+    if command == "init" and not rest:
+        init_main()
+    elif command == "bridge" and not rest:
         bridge_main()
     elif command == "claude":
         sys.exit(run_claude(rest))

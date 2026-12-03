@@ -35,24 +35,7 @@ Look up these two IDs.
 | Workspace ID (starts with `T`) | The `T...` part of the URL `https://app.slack.com/client/T.../...` when you open Slack in a browser |
 | Your user ID (starts with `U`) | Your profile → More → Copy member ID |
 
-### 2. Create the config file
-
-```sh
-mkdir -m 700 ~/.cctalk
-touch ~/.cctalk/config.toml
-chmod 600 ~/.cctalk/config.toml
-```
-
-Write these four keys to `~/.cctalk/config.toml`. The bridge refuses to start unless the file mode is 0600.
-
-```toml
-slack_bot_token = "xoxb-..."
-slack_app_token = "xapp-..."
-team_id = "T..."
-user_id = "U..."
-```
-
-### 3. Install
+### 2. Install
 
 Requires [uv](https://docs.astral.sh/uv/).
 
@@ -61,6 +44,23 @@ uv tool install git+https://github.com/YoshitsuguFujii/cctalk
 ```
 
 To update, run `uv tool upgrade cctalk`. From a source checkout, use `uv tool install .` instead.
+
+### 3. Create the config file
+
+```sh
+cctalk init
+```
+
+It asks for the two tokens and the two IDs, then writes `~/.cctalk/config.toml` with mode 0600. Token input is not echoed. A value that does not look right (for example, a token without the `xoxb-` prefix) is asked for again. If the file already exists, it stops without overwriting.
+
+To write the file by hand instead, create `~/.cctalk` (mode 0700) and `~/.cctalk/config.toml` (mode 0600) with these four keys. The bridge refuses to start unless the file mode is 0600.
+
+```toml
+slack_bot_token = "xoxb-..."
+slack_app_token = "xapp-..."
+team_id = "T..."
+user_id = "U..."
+```
 
 ## Usage
 
