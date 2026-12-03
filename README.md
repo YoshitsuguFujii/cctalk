@@ -13,6 +13,11 @@ Remotely control your local Claude Code and Codex sessions from Slack. No SSH, V
 - It does five things: list sessions (the channel list), send instructions, receive response text, answer questions, and approve or deny execution requests
 - It never reads the terminal screen or sends keystrokes. It uses only Claude Code's Channels and hooks, and Codex's app-server
 
+<p>
+  <img src="docs/images/slack-question.png" width="360" alt="A question from Claude Code with option buttons in Slack on an iPhone">
+  <img src="docs/images/slack-approval.png" width="360" alt="A Bash approval request with Allow and Deny buttons in Slack on an iPhone">
+</p>
+
 ```mermaid
 flowchart TB
     slack["Slack on your iPhone<br/>one private channel per session"]
@@ -167,7 +172,7 @@ Buttons appear only for requests whose content can be shown in full, exactly as 
 - A Claude Code Bash approval shows the command as Claude Code formats it for display. It can differ from the real command in two ways
   - Two or more consecutive spaces are collapsed into one (e.g. `echo 'a   b'` is shown as `echo 'a b'`)
   - Invisible characters such as zero-width characters are replaced with a single space
-- Newlines and tabs are shown as the characters `\n` and `\t`
+- It is shown in JSON form, together with Claude Code's own description of the command (see the screenshot above). Quotes inside the command appear as `\"`, and newlines and tabs as `\n` and `\t`
 - If the number of spaces or invisible characters might matter in a command, check it in the terminal before answering
 - A Codex approval shows the string received from Codex as is. No buttons appear for requests containing invisible characters or characters that change text direction
 

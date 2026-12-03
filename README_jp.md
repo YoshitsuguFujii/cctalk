@@ -11,6 +11,11 @@ Slack から、Mac で動いている Claude Code と Codex に話しかける�
 - できることは5つです: セッションの一覧（チャンネルの一覧）、指示の送信、応答本文の受け取り、質問への回答、実行許可の承認
 - 端末の画面を読むことも、キー入力を送ることもしません。Claude Code の Channels と hooks、Codex の app-server だけを使います
 
+<p>
+  <img src="docs/images/slack-question.png" width="360" alt="iPhone の Slack に、Claude Code の質問が選択肢のボタン付きで出ている画面">
+  <img src="docs/images/slack-approval.png" width="360" alt="iPhone の Slack に、Bash の実行の承認が許可・拒否のボタン付きで出ている画面">
+</p>
+
 ```mermaid
 flowchart TB
     slack["iPhone の Slack<br/>セッションごとにプライベートチャンネル1つ"]
@@ -163,7 +168,7 @@ Claude Code の会話で、次のように打ちます（`/cctalk` まで打つ�
 - Claude Code の Bash の承認に出るのは、Claude Code が表示用に整えたコマンドです。実物と違って見える点が2つあります
   - 2つ以上続く半角スペースは、1つにまとめられます（例: `echo 'a   b'` は `echo 'a b'` と表示されます）
   - ゼロ幅文字などの見えない文字は、スペース1つに置き換えられます
-- 改行とタブは、`\n`、`\t` という文字で表示されます
+- 表示は JSON の形で、Claude Code が付けたコマンドの説明（description）も一緒に出ます（上の画面のとおり）。コマンドの中の `"` は `\"`、改行とタブは `\n`、`\t` と表示されます
 - スペースの数や見えない文字に意味がありそうなコマンドは、端末で確かめてから答えてください
 - Codex の承認は、Codex から届いた文字列をそのまま表示します。見えない文字や、表示の向きを変える文字を含む要求には、ボタンを出しません
 
