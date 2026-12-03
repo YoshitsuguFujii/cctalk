@@ -81,9 +81,22 @@ cctalk claude
 cctalk codex
 ```
 
-- `cctalk claude` shows a "Loading development channels" confirmation on every start. Press Enter to continue
+For example, to resume an earlier conversation (run it in the directory where that session was started, as with plain `claude`):
+
+```sh
+cctalk claude --resume <session id>
+cctalk claude --continue
+```
+
+- A resumed session gets a new channel. The earlier conversation is not posted to Slack, and a name set with `/mcp__cctalk__rename` has to be set again
 - When a session ends, cctalk posts `終了しました` ("ended") to its channel and archives it. After that it cannot be controlled from Slack
 - Sessions started the usual way with `claude` / `codex` are not visible from Slack
+
+### The warning when `cctalk claude` starts
+
+![The "Loading development channels" warning](docs/images/development-channels-warning.png)
+
+This is expected. Press Enter (option 1) to continue. Claude Code shows it on every start, because cctalk is loaded as a development channel rather than one from Anthropic's approved list.
 
 ## Working in Slack
 

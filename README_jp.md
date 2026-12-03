@@ -77,9 +77,22 @@ cctalk claude
 cctalk codex
 ```
 
-- `cctalk claude` は、起動のたびに「開発用 channel を読み込む」確認を出します。Enter で進めてください
+たとえば、前の会話を再開するときはこう打ちます（ふつうの `claude` と同じく、そのセッションを起動したフォルダで実行します）。
+
+```sh
+cctalk claude --resume <セッション ID>
+cctalk claude --continue
+```
+
+- 再開したセッションには、新しいチャンネルが作られます。再開する前の会話は Slack に出ません。`/mcp__cctalk__rename` で付けた名前は、付け直しが要ります
 - セッションを終了すると、そのチャンネルに「終了しました」と投稿してアーカイブします。以後は Slack から操作できません
 - ふだんどおり `claude` / `codex` で起動したセッションは、Slack から見えません
+
+### `cctalk claude` の起動時に出る警告
+
+![「Loading development channels」の警告](docs/images/development-channels-warning.png)
+
+これは想定どおりの表示です。Enter（1 番）で進めてください。cctalk を、Anthropic の承認済みの一覧にある channel ではなく開発用の channel として読み込んでいるために、Claude Code が起動のたびに出します。
 
 ## Slack での操作
 
