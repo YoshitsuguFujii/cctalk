@@ -11,6 +11,17 @@ Slack から、Mac で動いている Claude Code と Codex に話しかける�
 - できることは5つです: セッションの一覧（チャンネルの一覧）、指示の送信、応答本文の受け取り、質問への回答、実行許可の承認
 - 端末の画面を読むことも、キー入力を送ることもしません。Claude Code の Channels と hooks、Codex の app-server だけを使います
 
+```mermaid
+flowchart TB
+    slack["iPhone の Slack<br/>セッションごとにプライベートチャンネル1つ"]
+    bridge["cctalk bridge<br/>Mac で動かす"]
+    claude["Claude Code<br/>Channels と hooks"]
+    codex["Codex<br/>app-server"]
+    slack <-->|"Socket Mode: Mac から Slack へつなぎに行く"| bridge
+    bridge <--> claude
+    bridge <--> codex
+```
+
 確認した版: macOS、Python 3.11 以上、Claude Code 2.1.312、codex-cli 0.173.0。Channels は research preview、app-server は experimental なので、更新で動かなくなることがあります。
 
 ## 導入

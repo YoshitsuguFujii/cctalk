@@ -13,6 +13,17 @@ Remotely control your local Claude Code and Codex sessions from Slack. No SSH, V
 - It does five things: list sessions (the channel list), send instructions, receive response text, answer questions, and approve or deny execution requests
 - It never reads the terminal screen or sends keystrokes. It uses only Claude Code's Channels and hooks, and Codex's app-server
 
+```mermaid
+flowchart TB
+    slack["Slack on your iPhone<br/>one private channel per session"]
+    bridge["cctalk bridge<br/>on your Mac"]
+    claude["Claude Code<br/>Channels + hooks"]
+    codex["Codex<br/>app-server"]
+    slack <-->|"Socket Mode: your Mac connects out to Slack"| bridge
+    bridge <--> claude
+    bridge <--> codex
+```
+
 Verified with: macOS, Python 3.11 or newer, Claude Code 2.1.312, codex-cli 0.173.0. Channels is a research preview and app-server is experimental, so an update may break cctalk.
 
 The messages cctalk prints and posts are in Japanese. This document quotes them as they appear, with a translation.
