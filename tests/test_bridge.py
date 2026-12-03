@@ -902,3 +902,27 @@ def test_2つのセッションは指示も最終本文もそれぞれのチャ�
     assert [n["content"] for n in received[1]] == ["2つ目への指示"]
     assert [p["text"] for p in posts[0]] == ["<@U1> 1つ目の応答"]
     assert posts[1] == []
+
+
+def test_承認を出したメッセージ以外から届いたボタン操作では応答を返さない(socket_path):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web) as bridge:
+            session, room = await connect_claude(web, socket_path)
+            other, other_room = await connect_claude(web, socket_path, "bbbb2222")
+            session.request_permission("r1", "Bash", "ls")
+            post = await eventually(lambda: next(iter(web.session_posts(room)), None))
+            key = buttons(post)["allow"]
+            await bridge.handle_slack(action(key, "allow", "999.000", room))
+            await bridge.handle_slack(action(key, "allow", post["ts"], other_room))
+            ignored = session.notifications(PERMISSION)
+            await bridge.handle_slack(action(key, "allow", post["ts"], room))
+            await eventually(lambda: session.notifications(PERMISSION))
+            await session.stop()
+            await other.stop()
+        return ignored, session.notifications(PERMISSION)
+
+    ignored, relayed = asyncio.run(scenario())
+
+    assert ignored == []
+    assert relayed == [{"request_id": "r1", "behavior": "allow"}]

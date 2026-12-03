@@ -577,6 +577,13 @@ def test_ファイル変更の表示が3000文字を超えるとボタンを出�
             ("item/started", file_change_item([{**ADD, "diff": "a\n```\nb"}])),
             (FILE_APPROVAL, file_request(), 2),
         ],
+        [
+            (
+                "item/started",
+                file_change_item([ADD, {"path": "/x", "kind": ADD["kind"]}]),
+            ),
+            (FILE_APPROVAL, file_request(), 2),
+        ],
     ],
     ids=[
         "差分が届いていない",
@@ -584,6 +591,7 @@ def test_ファイル変更の表示が3000文字を超えるとボタンを出�
         "別の変更の差分しかない",
         "書き込み先の許可を求める",
         "コードブロックの区切りを含む",
+        "差分の無い変更を含む",
     ],
 )
 def test_差分の全文を見せられないファイル変更の承認はボタンを出さず端末での対応を促す(

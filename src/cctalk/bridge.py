@@ -415,6 +415,11 @@ class Bridge:
         pending = self._pending.get(action.key)
         if pending is None:
             await self._slack.update(action.channel, action.message_ts, "失効しました")
+        elif (pending.channel, pending.message_ts) != (
+            action.channel,
+            action.message_ts,
+        ):
+            return
         elif pending.kind == "approval" and action.choice in BEHAVIORS:
             await self._decide(pending, action.choice)
         elif pending.kind == "question":

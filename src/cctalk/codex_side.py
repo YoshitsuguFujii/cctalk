@@ -75,6 +75,9 @@ def file_change_body(params: dict, changes: list | None) -> str | None:
         kind = change.get("kind") or {}
         if _has_unknown(change, CHANGE_KEYS) or _has_unknown(kind, CHANGE_KIND_KEYS):
             return None
+        # 差分の無い変更にボタンを出すと、中身を見ないまま許可することになる（空のファイルの追加は、空文字の差分で届く）
+        if not isinstance(change.get("diff"), str):
+            return None
     return _displayable("\n".join(_change_text(change) for change in changes))
 
 
@@ -90,7 +93,7 @@ def _change_text(change: dict) -> str:
     head = f"{kind.get('type')} {change.get('path')}"
     if kind.get("move_path"):
         head += f" -> {kind['move_path']}"
-    return f"{head}\n{change.get('diff', '')}"
+    return f"{head}\n{change['diff']}"
 
 
 def _has_unknown(values: dict, known: frozenset) -> bool:
