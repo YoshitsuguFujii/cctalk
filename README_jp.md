@@ -11,10 +11,20 @@ Slack から、Mac で動いている Claude Code と Codex に話しかける�
 - できることは5つです: セッションの一覧（チャンネルの一覧）、指示の送信、応答本文の受け取り、質問への回答、実行許可の承認
 - 端末の画面を読むことも、キー入力を送ることもしません。Claude Code の Channels と hooks、Codex の app-server だけを使います
 
-<p>
-  <img src="docs/images/slack-question.png" width="360" alt="iPhone の Slack に、Claude Code の質問が選択肢のボタン付きで出ている画面">
-  <img src="docs/images/slack-approval.png" width="360" alt="iPhone の Slack に、Bash の実行の承認が許可・拒否のボタン付きで出ている画面">
-</p>
+確認した版: macOS、Python 3.11 以上、Claude Code 2.1.312、codex-cli 0.173.0。Channels は research preview、app-server は experimental なので、更新で動かなくなることがあります。
+
+## Slack での見え方
+
+<table>
+  <tr>
+    <td valign="top" width="50%"><img src="docs/images/slack-question.png" alt="iPhone の Slack に、Claude Code の質問が選択肢のボタン付きで出ている画面"><br>Claude Code の質問に、ボタンで答える</td>
+    <td valign="top" width="50%"><img src="docs/images/slack-approval.png" alt="iPhone の Slack に、Bash の実行の承認が許可・拒否のボタン付きで出ている画面"><br>コマンドの実行を、ボタンで許可・拒否する</td>
+  </tr>
+</table>
+
+## 仕組み
+
+Mac で動かすブリッジが、Slack と各セッションの間を取り次ぎます。ブリッジは Mac から Slack へつなぎに行くだけなので、外から Mac に入る口は開けません。
 
 ```mermaid
 flowchart TB
@@ -26,8 +36,6 @@ flowchart TB
     bridge <--> claude
     bridge <--> codex
 ```
-
-確認した版: macOS、Python 3.11 以上、Claude Code 2.1.312、codex-cli 0.173.0。Channels は research preview、app-server は experimental なので、更新で動かなくなることがあります。
 
 ## 導入
 

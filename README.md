@@ -13,10 +13,22 @@ Remotely control your local Claude Code and Codex sessions from Slack. No SSH, V
 - It does five things: list sessions (the channel list), send instructions, receive response text, answer questions, and approve or deny execution requests
 - It never reads the terminal screen or sends keystrokes. It uses only Claude Code's Channels and hooks, and Codex's app-server
 
-<p>
-  <img src="docs/images/slack-question.png" width="360" alt="A question from Claude Code with option buttons in Slack on an iPhone">
-  <img src="docs/images/slack-approval.png" width="360" alt="A Bash approval request with Allow and Deny buttons in Slack on an iPhone">
-</p>
+Verified with: macOS, Python 3.11 or newer, Claude Code 2.1.312, codex-cli 0.173.0. Channels is a research preview and app-server is experimental, so an update may break cctalk.
+
+The messages cctalk prints and posts are in Japanese. This document quotes them as they appear, with a translation.
+
+## What it looks like in Slack
+
+<table>
+  <tr>
+    <td valign="top" width="50%"><img src="docs/images/slack-question.png" alt="A question from Claude Code with option buttons in Slack on an iPhone"><br>Answer a question from Claude Code with a button</td>
+    <td valign="top" width="50%"><img src="docs/images/slack-approval.png" alt="A Bash approval request with Allow and Deny buttons in Slack on an iPhone"><br>Allow or deny a command with a button</td>
+  </tr>
+</table>
+
+## How it works
+
+A bridge running on your Mac relays between Slack and each session. The bridge only connects out from your Mac to Slack, so nothing opens a way into your Mac from outside.
 
 ```mermaid
 flowchart TB
@@ -28,10 +40,6 @@ flowchart TB
     bridge <--> claude
     bridge <--> codex
 ```
-
-Verified with: macOS, Python 3.11 or newer, Claude Code 2.1.312, codex-cli 0.173.0. Channels is a research preview and app-server is experimental, so an update may break cctalk.
-
-The messages cctalk prints and posts are in Japanese. This document quotes them as they appear, with a translation.
 
 ## Setup
 
