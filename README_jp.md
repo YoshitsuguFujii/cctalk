@@ -50,9 +50,13 @@ user_id = "U..."
 
 ### 3. インストールする
 
+[uv](https://docs.astral.sh/uv/) が必要です。
+
 ```sh
-uv tool install /path/to/cctalk
+uv tool install git+https://github.com/YoshitsuguFujii/cctalk
 ```
+
+更新するときは `uv tool upgrade cctalk` を実行します。手元に clone したソースから入れる場合は、そのフォルダで `uv tool install .` を使います。
 
 ## 使い方
 

@@ -54,9 +54,13 @@ user_id = "U..."
 
 ### 3. Install
 
+Requires [uv](https://docs.astral.sh/uv/).
+
 ```sh
-uv tool install /path/to/cctalk
+uv tool install git+https://github.com/YoshitsuguFujii/cctalk
 ```
+
+To update, run `uv tool upgrade cctalk`. From a source checkout, use `uv tool install .` instead.
 
 ## Usage
 
