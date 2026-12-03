@@ -227,7 +227,9 @@ class Bridge:
         if session_id in self._refused or session_id in self._sessions:
             return None
         name = Path(register["cwd"]).name
-        slack_name = channel_name(kind, name)
+        slack_name = renamed_channel(str(register.get("name") or "")) or channel_name(
+            kind, name
+        )
         channel = await self._slack.open_channel(slack_name)
         if channel is None:
             self._refused.add(session_id)

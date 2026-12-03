@@ -156,6 +156,7 @@ In the Claude Code conversation, type the following (it shows up in the suggesti
 ```
 
 - The channel becomes `fishing-app-<4 hex characters>`. The suffix keeps the name from colliding with archived channels
+- If the bridge restarts, the channel is recreated with the name you set. If the session itself restarts (including `--resume`), set it again
 - The name cannot contain spaces (anything after a space is ignored). Uppercase letters are lowercased and symbols become `-`
 - Claude Code replies with a short message (the command's result enters the conversation). That reply is posted to Slack too
 - Codex has no such command. Rename the channel by hand in Slack. A channel renamed by hand keeps working

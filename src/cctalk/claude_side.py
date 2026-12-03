@@ -121,6 +121,8 @@ class Channel:
             report = "cctalk のブリッジにつながっていないので、Slack のチャンネル名は変えられませんでした。"
         else:
             self._to_bridge({"type": "rename", "name": name})
+            # ブリッジを起動し直すとチャンネルは作り直されるので、登録し直すときにも同じ名前を頼む
+            self._register["name"] = name
             report = (
                 f"Slack のチャンネル名を「{name}」に変えるよう、cctalk のブリッジに頼みました。"
                 "結果は Slack のチャンネルに出ます。"

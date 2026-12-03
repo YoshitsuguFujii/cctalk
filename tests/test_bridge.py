@@ -926,3 +926,23 @@ def test_承認を出したメッセージ以外から届いたボタン操作�
 
     assert ignored == []
     assert relayed == [{"request_id": "r1", "behavior": "allow"}]
+
+
+def test_ブリッジを起動し直してもClaude_Codeのコマンドで付けたチャンネル名で作り直す(
+    socket_path,
+):
+    async def scenario():
+        session = None
+        first, second = FakeWeb(), FakeWeb()
+        async with running_bridge(socket_path, first):
+            session, _ = await connect_claude(first, socket_path)
+            session.rename_channel("釣り")
+            await eventually(lambda: first.renames)
+        async with running_bridge(socket_path, second):
+            await eventually(lambda: second.created)
+            await session.stop()
+        return second.created[0]["name"]
+
+    name = asyncio.run(scenario())
+
+    assert re.fullmatch(r"釣り-[0-9a-f]{4}", name)
