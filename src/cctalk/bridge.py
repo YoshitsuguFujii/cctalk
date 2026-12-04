@@ -535,7 +535,7 @@ class Bridge:
 def _context_note(used) -> str | None:
     if not isinstance(used, int) or used not in CONTEXT_PERCENTS:
         return None
-    return f"コンテキスト {used}%" if used >= CONTEXT_FROM else None
+    return f"コンテキスト {used}% 使用中" if used >= CONTEXT_FROM else None
 
 
 def _option_label(question: dict, choice: str) -> str | None:

@@ -984,12 +984,12 @@ def test_使用率が40パーセント以上の応答には毎回使用率を付
 
     assert [context_note(post) for post in posts] == [
         None,
-        "コンテキスト 40%",
-        "コンテキスト 53%",
-        "コンテキスト 57%",
+        "コンテキスト 40% 使用中",
+        "コンテキスト 53% 使用中",
+        "コンテキスト 57% 使用中",
         None,
     ]
-    assert posts[2]["text"] == "<@U1> 応答 3\nコンテキスト 53%"
+    assert posts[2]["text"] == "<@U1> 応答 3\nコンテキスト 53% 使用中"
 
 
 @pytest.mark.parametrize(
