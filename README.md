@@ -162,7 +162,7 @@ Claude Code and Codex differ slightly in what they support.
 ### Reading responses
 
 - The final text of each turn is posted with its headings and tables intact. Intermediate progress is not posted
-- **Context usage**: once usage reaches 40%, the response that first crosses each 10% step ends with a note such as `コンテキスト 53%` ("context 53%"). Use it to decide when to run `/compact`. The number is the one Claude Code shows in the status line, rounded down. No note is added before the first response arrives
+- **Context usage**: once usage reaches 40%, every response ends with a note such as `コンテキスト 53%` ("context 53%"). Use it to decide when to run `/compact`. The number is the one Claude Code shows in the status line, rounded down. No note is added before the first response arrives
 - **Automatic compaction notice**: when Claude Code starts an automatic compaction, cctalk posts `自動要約（compact）が始まります` ("automatic compaction is starting"). A manual `/compact` is not posted
 
 ### Answering questions

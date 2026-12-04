@@ -960,7 +960,7 @@ def context_note(post: dict) -> str | None:
     return notes[0] if notes else None
 
 
-def test_使用率が40パーセント以上で10刻みを新しくまたいだ応答にだけ使用率を付ける(
+def test_使用率が40パーセント以上の応答には毎回使用率を付ける(
     socket_path,
 ):
     async def scenario():
@@ -968,7 +968,7 @@ def test_使用率が40パーセント以上で10刻みを新しくまたいだ�
         async with running_bridge(socket_path, web):
             session, room = await connect_claude(web, socket_path)
             config.run_dir(session.id).mkdir(parents=True)
-            for count, used in enumerate([39, 53, 57, 61, 30, 45], start=1):
+            for count, used in enumerate([39, 40, 53, 57, 30], start=1):
                 remember_context(
                     session.id, {"context_window": {"used_percentage": used}}
                 )
@@ -978,19 +978,18 @@ def test_使用率が40パーセント以上で10刻みを新しくまたいだ�
                     lambda count=count: len(web.session_posts(room)) == count
                 )
             await session.stop()
-        return web.session_posts(room)[:6]
+        return web.session_posts(room)[:5]
 
     posts = asyncio.run(scenario())
 
     assert [context_note(post) for post in posts] == [
         None,
+        "コンテキスト 40%",
         "コンテキスト 53%",
+        "コンテキスト 57%",
         None,
-        "コンテキスト 61%",
-        None,
-        "コンテキスト 45%",
     ]
-    assert posts[1]["text"] == "<@U1> 応答 2\nコンテキスト 53%"
+    assert posts[2]["text"] == "<@U1> 応答 3\nコンテキスト 53%"
 
 
 @pytest.mark.parametrize(
