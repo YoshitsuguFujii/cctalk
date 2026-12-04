@@ -118,9 +118,11 @@ def _write_claude_files(run_dir: Path, session_id: str) -> tuple[Path, Path]:
     mcp = {"mcpServers": {SERVER_NAME: {"command": channel[0], "args": channel[1:]}}}
     ask = _hook_command("ask", session_id) | {"timeout": ASK_HOOK_TIMEOUT_SECONDS}
     stop = _hook_command("stop", session_id)
+    compact = _hook_command("compact", session_id)
     hooks = {
         "PreToolUse": [{"matcher": "AskUserQuestion", "hooks": [ask]}],
         "Stop": [{"hooks": [stop]}],
+        "PreCompact": [{"matcher": "auto", "hooks": [compact]}],
     }
     mcp_path, settings_path = run_dir / "mcp.json", run_dir / "settings.json"
     mcp_path.write_text(json.dumps(mcp, ensure_ascii=False))

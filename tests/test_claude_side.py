@@ -206,6 +206,35 @@ def test_hook_stopは最終本文をセッションのチャンネルに投稿�
     assert post["text"] == "<@U1> テストが通りました &lt;ok&gt;"
 
 
+def test_hook_compactは自動要約が始まることをセッションのチャンネルに投稿させる(
+    socket_path,
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web):
+            session, channel = await connect_claude(web, socket_path)
+            hook = await asyncio.create_subprocess_exec(
+                *CCTALK,
+                "hook",
+                "compact",
+                session.id,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+            )
+            stdout, _ = await hook.communicate(json.dumps({"trigger": "auto"}).encode())
+            post = await eventually(
+                lambda: next(iter(web.session_posts(channel)), None)
+            )
+            await session.stop()
+        return hook.returncode, stdout, post
+
+    returncode, stdout, post = asyncio.run(scenario())
+
+    # 終了コード 2 は要約を止め、標準出力の文字は要約への指示として使われる
+    assert (returncode, stdout) == (0, b"")
+    assert post["text"] == "自動要約（compact）が始まります"
+
+
 def test_channelはブリッジに登録し承認の要求と応答を中継する(socket_path):
     async def scenario():
         web = FakeWeb()

@@ -77,12 +77,12 @@ def test_mcp_jsonにはそのセッションのchannelだけを登録する(reco
     }
 
 
-def test_settings_jsonには質問のhookとStopのhookだけを足す(record):
+def test_settings_jsonには質問とStopと自動要約のhookだけを足す(record):
     launch()
 
     session_id = (record / "argv").read_text().splitlines()[1].split("/")[-2]
     hooks = json.loads((record / "settings.json").read_text())["hooks"]
-    assert set(hooks) == {"PreToolUse", "Stop"}
+    assert set(hooks) == {"PreToolUse", "Stop", "PreCompact"}
     [ask_entry] = hooks["PreToolUse"]
     assert ask_entry["matcher"] == "AskUserQuestion"
     [ask] = ask_entry["hooks"]
@@ -105,6 +105,18 @@ def test_settings_jsonには質問のhookとStopのhookだけを足す(record):
         "cctalk",
         "hook",
         "stop",
+        session_id,
+    ]
+    [compact_entry] = hooks["PreCompact"]
+    assert compact_entry["matcher"] == "auto"
+    [compact] = compact_entry["hooks"]
+    assert shlex.split(compact["command"]) == [
+        sys.executable,
+        "-I",
+        "-m",
+        "cctalk",
+        "hook",
+        "compact",
         session_id,
     ]
 

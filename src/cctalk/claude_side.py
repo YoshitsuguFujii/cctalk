@@ -226,12 +226,16 @@ async def ask(
 
 async def stop(session_id: str, hook_input: dict, socket_path: Path) -> None:
     text = hook_input.get("last_assistant_message") or ""
+    await _tell_bridge(socket_path, {"type": "stop", "id": session_id, "text": text})
+
+
+async def _tell_bridge(socket_path: Path, message: dict) -> None:
     try:
         _, writer = await asyncio.open_unix_connection(socket_path)
     except OSError:
         return
     try:
-        await send_line(writer, {"type": "stop", "id": session_id, "text": text})
+        await send_line(writer, message)
         writer.close()
         await writer.wait_closed()
     except OSError:
@@ -265,6 +269,10 @@ def hook_main(mode: str, session_id: str) -> None:
     hook_input = json.load(sys.stdin)
     if mode == "stop":
         asyncio.run(stop(session_id, hook_input, config.bridge_socket()))
+        return
+    if mode == "compact":
+        message = {"type": "compact", "id": session_id}
+        asyncio.run(_tell_bridge(config.bridge_socket(), message))
         return
     output = asyncio.run(ask(session_id, hook_input, config.bridge_socket()))
     if output is not None:

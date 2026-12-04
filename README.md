@@ -139,6 +139,7 @@ Starting a session creates a private channel named like `claude-<directory name>
 - The bridge accepts only posts and button presses from the configured workspace and user, in the channel of a running session. Everything else is silently dropped
 - A Claude Code question falls back to the terminal dialog if left unanswered for 10 minutes. While it is waiting, you cannot answer it in the terminal
 - Approvals are one at a time. There is no "always allow"
+- When Claude Code starts an automatic compaction, cctalk posts `自動要約（compact）が始まります` ("automatic compaction is starting"). A manual `/compact` is not posted. Codex has no equivalent
 
 ### Using skills and commands from Slack
 
@@ -166,7 +167,7 @@ In the Claude Code conversation, type the following (it shows up in the suggesti
 By default a private channel notifies you only when you are mentioned. cctalk puts a mention of you (`@you`) at the start of posts that need a reply. Push notifications reach your iPhone only for those posts.
 
 - Mentioned: questions, approvals, the final text of each turn (only the first post when a long text is split), notices such as `端末で対応してください` ("please handle this in the terminal"), and the notice that a Codex session can no longer be controlled
-- Not mentioned: the session title, `終了しました` ("ended"), and replies to your own posts (such as "no pending question with that number")
+- Not mentioned: the session title, `終了しました` ("ended"), the automatic compaction notice, and replies to your own posts (such as "no pending question with that number")
 
 ### What you cannot approve from Slack
 

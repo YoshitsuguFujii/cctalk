@@ -191,6 +191,7 @@ class Bridge:
                 "register": self._serve_session,
                 "question": self._serve_question,
                 "stop": self._on_stop,
+                "compact": self._on_compact,
             }
             if first.get("type") in handler:
                 await handler[first["type"]](first, reader, writer)
@@ -386,6 +387,11 @@ class Bridge:
         await self._expire_session(session.id)
         if request.get("text"):
             await self._slack.post_final(session.channel, request["text"])
+
+    async def _on_compact(self, request: dict, reader, writer) -> None:
+        session = self._sessions.get(request.get("id"))
+        if session is not None:
+            await self._slack.post(session.channel, "自動要約（compact）が始まります")
 
     async def _on_message(self, session: Session, text: str) -> None:
         if text.startswith("answer "):

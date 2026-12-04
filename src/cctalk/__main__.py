@@ -7,7 +7,7 @@ from cctalk.launch import run_claude, run_codex
 
 USAGE = (
     "usage: cctalk init | cctalk bridge | cctalk claude [claude の引数...] | cctalk codex [codex の引数...]"
-    " | cctalk channel <id> | cctalk hook <ask|stop> <id>"
+    " | cctalk channel <id> | cctalk hook <ask|stop|compact> <id>"
 )
 
 
@@ -24,7 +24,7 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(run_codex(rest))
     elif command == "channel" and len(rest) == 1:
         channel_main(rest[0])
-    elif command == "hook" and len(rest) == 2 and rest[0] in ("ask", "stop"):
+    elif command == "hook" and len(rest) == 2 and rest[0] in ("ask", "stop", "compact"):
         hook_main(rest[0], rest[1])
     else:
         sys.exit(USAGE)
