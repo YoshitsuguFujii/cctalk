@@ -9,11 +9,13 @@ Remotely control your local Claude Code and Codex sessions from Slack. No SSH, V
 `cctalk` is a small personal bridge for talking to Claude Code and Codex sessions running on your Mac from Slack.
 
 - Only sessions started with the dedicated commands (`cctalk claude` / `cctalk codex`) are visible from Slack
-- Each session gets its own private channel with just you and the bot, so you can tell parallel sessions apart by channel name, even on an iPhone
+- Each session gets its own private channel with just you and the bot, so you can tell parallel sessions apart by channel name, even on a phone
 - From Slack you can do four things: send instructions (with images), read responses, answer questions, and allow or deny command execution
 - It never reads the terminal screen or sends keystrokes. It uses only Claude Code's Channels and hooks, and Codex's app-server
 
 Verified with: macOS, Python 3.11 or newer, Claude Code 2.1.335, codex-cli 0.173.0. Channels is a research preview and app-server is experimental, so an update may break cctalk.
+
+On the Slack side, it has been checked with the iPhone and Mac apps. cctalk uses only standard Slack features (channels, buttons, mentions), so Android and the browser should work the same way.
 
 The messages cctalk prints and posts are in Japanese. This document quotes them as they appear, with a translation.
 
@@ -21,8 +23,8 @@ The messages cctalk prints and posts are in Japanese. This document quotes them 
 
 <table>
   <tr>
-    <td valign="top" width="50%"><img src="docs/images/slack-question.png" alt="A question from Claude Code with option buttons in Slack on an iPhone"><br>Answer a question from Claude Code with a button</td>
-    <td valign="top" width="50%"><img src="docs/images/slack-approval.png" alt="A Bash approval request with Allow and Deny buttons in Slack on an iPhone"><br>Allow or deny a command with a button</td>
+    <td valign="top" width="50%"><img src="docs/images/slack-question.png" alt="A question from Claude Code with option buttons in Slack on a phone"><br>Answer a question from Claude Code with a button</td>
+    <td valign="top" width="50%"><img src="docs/images/slack-approval.png" alt="A Bash approval request with Allow and Deny buttons in Slack on a phone"><br>Allow or deny a command with a button</td>
   </tr>
 </table>
 
@@ -32,7 +34,7 @@ A bridge running on your Mac relays between Slack and each session. The bridge o
 
 ```mermaid
 flowchart TB
-    slack["Slack on your iPhone<br/>one private channel per session"]
+    slack["Slack on your phone<br/>one private channel per session"]
     bridge["cctalk bridge<br/>on your Mac"]
     claude["Claude Code<br/>Channels + hooks"]
     codex["Codex<br/>app-server"]
@@ -149,7 +151,7 @@ Claude Code and Codex differ slightly in what they support.
 ### Sending instructions
 
 - A post that does not start with `answer ` is treated as an instruction, even while a question is open
-- **Images**: post an image and it is delivered along with your text. You can paste an iPhone screenshot and ask "fix this screen"
+- **Images**: post an image and it is delivered along with your text. You can paste a screenshot from your phone and ask "fix this screen"
   - The Slack app needs the `files:read` scope. Without it, only the text is delivered
   - PNG, JPEG, GIF, and WebP up to 10 MB are accepted. Other attachments are not
   - Text inside an image is input to Claude Code too. Send a screenshot of an untrusted screen with the same care as pasting its text
@@ -201,7 +203,7 @@ You can rename the channel from the Claude Code conversation (it shows up in the
 - The name survives a bridge restart. If the session itself restarts (including `--resume`), set it again
 - Claude Code replies with a short message (the command's result enters the conversation). That reply is posted to Slack too
 
-By default a private channel notifies you only when you are mentioned. cctalk puts a mention of you (`@you`) at the start of posts that need a reply. Push notifications reach your iPhone only for those posts.
+By default a private channel notifies you only when you are mentioned. cctalk puts a mention of you (`@you`) at the start of posts that need a reply. Push notifications reach your phone only for those posts.
 
 - Mentioned: questions, approvals, the final text of each turn (only the first post when a long text is split), notices such as `端末で対応してください` ("please handle this in the terminal"), and the notice that a Codex session can no longer be controlled
 - Not mentioned: the session title, `終了しました` ("ended"), the automatic compaction notice, and replies to your own posts (such as "no pending question with that number")

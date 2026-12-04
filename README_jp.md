@@ -7,18 +7,20 @@
 Slack から、Mac で動いている Claude Code と Codex に話しかけるための、個人用の小さなブリッジです。
 
 - 専用コマンド（`cctalk claude` / `cctalk codex`）で起動したセッションだけが、Slack から見えます
-- セッションごとに、自分と bot だけのプライベートチャンネルが1つ作られます。並行する複数のセッションを、iPhone でもチャンネル名で見分けられます
+- セッションごとに、自分と bot だけのプライベートチャンネルが1つ作られます。並行する複数のセッションを、スマートフォンでもチャンネル名で見分けられます
 - Slack からできるのは、指示を送る（画像も添えられます）、応答を読む、質問に答える、コマンドの実行を許可・拒否する、の4つです
 - 端末の画面を読むことも、キー入力を送ることもしません。Claude Code の Channels と hooks、Codex の app-server だけを使います
 
 確認した版: macOS、Python 3.11 以上、Claude Code 2.1.335、codex-cli 0.173.0。Channels は research preview、app-server は experimental なので、更新で動かなくなることがあります。
 
+Slack 側は、iPhone と Mac のアプリで確認しています。cctalk が使うのは Slack の標準の機能（チャンネル、ボタン、メンション）だけなので、Android やブラウザでも同じように使えるはずです。
+
 ## Slack での見え方
 
 <table>
   <tr>
-    <td valign="top" width="50%"><img src="docs/images/slack-question.png" alt="iPhone の Slack に、Claude Code の質問が選択肢のボタン付きで出ている画面"><br>Claude Code の質問に、ボタンで答える</td>
-    <td valign="top" width="50%"><img src="docs/images/slack-approval.png" alt="iPhone の Slack に、Bash の実行の承認が許可・拒否のボタン付きで出ている画面"><br>コマンドの実行を、ボタンで許可・拒否する</td>
+    <td valign="top" width="50%"><img src="docs/images/slack-question.png" alt="スマートフォンの Slack に、Claude Code の質問が選択肢のボタン付きで出ている画面"><br>Claude Code の質問に、ボタンで答える</td>
+    <td valign="top" width="50%"><img src="docs/images/slack-approval.png" alt="スマートフォンの Slack に、Bash の実行の承認が許可・拒否のボタン付きで出ている画面"><br>コマンドの実行を、ボタンで許可・拒否する</td>
   </tr>
 </table>
 
@@ -28,7 +30,7 @@ Mac で動かすブリッジが、Slack と各セッションの間を取り次�
 
 ```mermaid
 flowchart TB
-    slack["iPhone の Slack<br/>セッションごとにプライベートチャンネル1つ"]
+    slack["スマートフォンの Slack<br/>セッションごとにプライベートチャンネル1つ"]
     bridge["cctalk bridge<br/>Mac で動かす"]
     claude["Claude Code<br/>Channels と hooks"]
     codex["Codex<br/>app-server"]
@@ -145,7 +147,7 @@ Claude Code と Codex で、できることが少し違います。
 ### 指示を送る
 
 - `answer ` で始まらない投稿は、質問が出ていても指示として扱います
-- **画像**: 画像を添えて投稿すると、文章と一緒に届きます。iPhone のスクリーンショットを貼って「この画面を直して」と頼めます
+- **画像**: 画像を添えて投稿すると、文章と一緒に届きます。スマートフォンのスクリーンショットを貼って「この画面を直して」と頼めます
   - Slack アプリに `files:read` の権限が要ります。権限が無い場合は、文章だけが届きます
   - 受け取れるのは、10MB までの PNG・JPEG・GIF・WebP です。それ以外の添付は受け取りません
   - 画像の中の文字も、Claude Code への入力になります。信頼できない画面のスクリーンショットは、本文に書くときと同じ注意で送ってください
@@ -197,7 +199,7 @@ Claude Code と Codex で、できることが少し違います。
 - 付けた名前は、ブリッジを起動し直しても引き継がれます。セッションを起動し直したとき（`--resume` を含む）は、付け直しが要ります
 - Claude Code が一言返事をします（コマンドの結果が会話に入るため）。その返事も Slack に投稿されます
 
-プライベートチャンネルの既定の通知は、メンションされたときだけです。cctalk は、返事が要る投稿の先頭にあなたへのメンション（`@あなた`）を付けます。iPhone へのプッシュ通知は、これらのときだけ届きます。
+プライベートチャンネルの既定の通知は、メンションされたときだけです。cctalk は、返事が要る投稿の先頭にあなたへのメンション（`@あなた`）を付けます。スマートフォンへのプッシュ通知は、これらのときだけ届きます。
 
 - 付く: 質問、承認、各ターンの最終本文（長くて分けて投稿するときは最初の1通だけ）、「端末で対応してください」などの案内、Codex で操作できなくなったときの案内
 - 付かない: セッションの題名、「終了しました」、自動要約の通知、あなたの投稿への返事（「その番号の質問は保留中ではありません」など）
