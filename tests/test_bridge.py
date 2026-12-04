@@ -992,6 +992,33 @@ def test_使用率が40パーセント以上で10刻みを新しくまたいだ�
     assert posts[1]["text"] == "<@U1> 応答 2\nコンテキスト 53%"
 
 
+@pytest.mark.parametrize(
+    "context",
+    [10**3000, -50, "53", 53.5, None],
+    ids=["桁の多い数", "負の数", "文字列", "小数", "値なし"],
+)
+def test_割合として読めない使用率が届いても応答はそのまま投稿し使用率は付けない(
+    socket_path, context
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web):
+            session, room = await connect_claude(web, socket_path)
+            _, writer = await asyncio.open_unix_connection(socket_path)
+            stop_message = {"type": "stop", "id": session.id, "text": "応答"}
+            writer.write(encode_line({**stop_message, "context": context}))
+            await writer.drain()
+            post = await eventually(lambda: next(iter(web.session_posts(room)), None))
+            writer.close()
+            await session.stop()
+        return post
+
+    post = asyncio.run(scenario())
+
+    assert post["text"] == "<@U1> 応答"
+    assert context_note(post) is None
+
+
 def test_使用率を受け取れていないセッションの応答には使用率を付けない(socket_path):
     async def scenario():
         web = FakeWeb()

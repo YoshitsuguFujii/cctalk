@@ -133,7 +133,7 @@ def _write_claude_files(run_dir: Path, session_id: str) -> tuple[Path, Path]:
 
 def _status_line(session_id: str) -> dict:
     user = _user_status_line() or {"type": "command"}
-    original = [user["command"]] if user.get("command") else []
+    original = [user["command"]] if isinstance(user.get("command"), str) else []
     command = shlex.join(_cctalk("statusline", session_id, *original))
     return {**user, "command": command}
 

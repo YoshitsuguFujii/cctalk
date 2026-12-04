@@ -13,6 +13,8 @@ from pathlib import Path
 from cctalk.claude_side import LINE_LIMIT, answerable_from_slack, send_line
 from cctalk.codex_side import CodexConnection
 from cctalk.config import (
+    CONTEXT_PERCENTS,
+    SESSION_ID,
     Config,
     ConfigError,
     bridge_socket,
@@ -34,7 +36,6 @@ from cctalk.slack import (
 )
 
 ANSWER = re.compile(r"answer (\d+) (.+)", re.DOTALL)
-SESSION_ID = re.compile(r"[0-9a-f]{8}")
 BEHAVIORS = ("allow", "deny")
 CONTEXT_FROM, CONTEXT_STEP = 40, 10
 
@@ -502,7 +503,7 @@ class Bridge:
 
 
 def _context_note(session: Session, used) -> str | None:
-    if not isinstance(used, int):
+    if not isinstance(used, int) or used not in CONTEXT_PERCENTS:
         return None
     step = used // CONTEXT_STEP * CONTEXT_STEP
     crossed, session.context_step = step != session.context_step, step

@@ -3,6 +3,7 @@ import json
 import subprocess
 import sys
 
+import pytest
 from helpers import FakeWeb, action, buttons, connect_claude, eventually, running_bridge
 
 from cctalk import config
@@ -266,6 +267,39 @@ def test_statuslineは利用者のステータス行が無ければ何も表示�
 
     assert (done.returncode, done.stdout) == (0, "")
     assert context_used("ab12cd34") == 41
+
+
+def test_statuslineは割合として読めない使用率を控えず利用者のステータス行は表示する(
+    home,
+):
+    config.run_dir("ab12cd34").mkdir(parents=True)
+
+    done = subprocess.run(
+        [*CCTALK, "statusline", "ab12cd34", "echo shown"],
+        input='{"context_window": {"used_percentage": Infinity}}',
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+
+    assert done.stdout == "shown\n"
+    assert context_used("ab12cd34") is None
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [["statusline", "../../tmp"], ["hook", "stop", "../x"], ["channel", "ABCDEFGH"]],
+)
+def test_セッションのIDの形をしていない引数では何もせず使い方を示して終わる(
+    home, arguments
+):
+    done = subprocess.run(
+        [*CCTALK, *arguments], input="{}", check=False, capture_output=True, text=True
+    )
+
+    assert done.returncode == 1
+    assert done.stderr.startswith("usage: cctalk")
 
 
 def test_statuslineは使用率がまだ無い入力では控えた値を変えない(home):

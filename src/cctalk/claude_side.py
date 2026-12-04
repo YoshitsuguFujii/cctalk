@@ -13,6 +13,7 @@ from cctalk import config
 
 RECONNECT_SECONDS = 3
 ASK_TIMEOUT_SECONDS = 600
+STATUSLINE_TIMEOUT_SECONDS = 10
 LINE_LIMIT = 16 * 1024 * 1024
 PREVIEW_LIMIT = 10000
 # 「·」は、Claude Code が表示用に置き換えた文字の跡
@@ -239,24 +240,27 @@ async def stop(session_id: str, hook_input: dict, socket_path: Path) -> None:
 def statusline_main(session_id: str, original: str | None) -> None:
     """Claude Code がコンテキストの使用率を渡すのはステータス行のコマンドだけなので、利用者のステータス行を包んで受け取る。"""
     raw = sys.stdin.read()
-    with contextlib.suppress(ValueError, OSError):
+    with contextlib.suppress(ValueError, OverflowError, OSError):
         remember_context(session_id, json.loads(raw))
     if original:
-        shown = subprocess.run(
-            original,
-            shell=True,
-            check=False,
-            input=raw,
-            text=True,
-            stdout=subprocess.PIPE,
-        )
-        sys.stdout.write(shown.stdout)
+        # 終わらないコマンドを待ち続けると、ステータス行が更新されるたびにプロセスが残っていく
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            shown = subprocess.run(
+                original,
+                shell=True,
+                check=False,
+                input=raw,
+                text=True,
+                stdout=subprocess.PIPE,
+                timeout=STATUSLINE_TIMEOUT_SECONDS,
+            )
+            sys.stdout.write(shown.stdout)
 
 
 def remember_context(session_id: str, status: dict) -> None:
     used = (status.get("context_window") or {}).get("used_percentage")
     # 最初の応答の前と要約の直後は値が無い。控えた値はそのまま残す
-    if isinstance(used, int | float):
+    if isinstance(used, int | float) and int(used) in config.CONTEXT_PERCENTS:
         config.context_file(session_id).write_text(str(int(used)))
 
 

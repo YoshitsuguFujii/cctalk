@@ -1,10 +1,14 @@
 import os
+import re
 import stat
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
 KEYS = ("slack_bot_token", "slack_app_token", "team_id", "user_id")
+SESSION_ID = re.compile(r"[0-9a-f]{8}")
+# 使用率は自動要約の位置に対する割合なので、100 を超えることがある
+CONTEXT_PERCENTS = range(1000)
 
 
 class ConfigError(Exception):

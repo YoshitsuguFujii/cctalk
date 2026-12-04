@@ -163,6 +163,23 @@ def test_プロジェクトのステータス行はホームのものより優�
     assert shlex.split(status_line(record)["command"])[-1] == "echo project"
 
 
+def test_ステータス行のコマンドが文字列でない設定でも起動し元のコマンドは引き継がない(
+    record, home, tmp_path, monkeypatch
+):
+    (home / ".claude").mkdir()
+    broken = {"statusLine": {"type": "command", "command": ["echo", "x"]}}
+    (home / ".claude" / "settings.json").write_text(json.dumps(broken))
+    monkeypatch.chdir(tmp_path)
+
+    assert launch() == 3
+
+    session_id = (record / "argv").read_text().splitlines()[1].split("/")[-2]
+    assert shlex.split(status_line(record)["command"])[-2:] == [
+        "statusline",
+        session_id,
+    ]
+
+
 def test_利用者にステータス行が無ければ使用率を受け取るコマンドだけを置く(
     record, tmp_path, monkeypatch
 ):
