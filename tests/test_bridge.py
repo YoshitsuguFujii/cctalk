@@ -16,7 +16,7 @@ from helpers import (
 )
 
 from cctalk.bridge import AlreadyRunning, Bridge
-from cctalk.claude_side import ask, encode_line, stop
+from cctalk.claude_side import PREVIEW_LIMIT, ask, encode_line, stop
 
 COLOR = {
     "question": "色は？",
@@ -348,14 +348,13 @@ def test_Bashの承認はコマンドの全文を許可と拒否のボタン付�
     assert set(buttons(post)) == {"allow", "deny"}
 
 
-def test_ちょうど3000文字のBashのコマンドは欠けなく表示してボタンを出す(socket_path):
-    post = asyncio.run(approval_post(socket_path, "Bash", "a&" * 1500))
+def test_ちょうど上限の長さのBashのコマンドは欠けなく表示してボタンを出す(socket_path):
+    post = asyncio.run(approval_post(socket_path, "Bash", "a&" * (PREVIEW_LIMIT // 2)))
 
     sections = [b["text"]["text"] for b in post["blocks"] if b["type"] == "section"][1:]
-    assert (
-        "".join(s.removeprefix("```").removesuffix("```") for s in sections)
-        == "a&amp;" * 1500
-    )
+    assert "".join(
+        s.removeprefix("```").removesuffix("```") for s in sections
+    ) == "a&amp;" * (PREVIEW_LIMIT // 2)
     assert all(len(s) <= 3000 for s in sections)
     assert set(buttons(post)) == {"allow", "deny"}
 
@@ -363,7 +362,7 @@ def test_ちょうど3000文字のBashのコマンドは欠けなく表示して
 @pytest.mark.parametrize(
     "preview",
     [
-        "a" * 3001,
+        "a" * (PREVIEW_LIMIT + 1),
         "echo 123 … [500 code points elided] … end",
         "run (value unserializable)",
         "curl -H 'Authorization: [REDACTED]'",

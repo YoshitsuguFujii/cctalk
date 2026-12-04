@@ -16,7 +16,7 @@ from helpers import (
     shown_text,
 )
 
-from cctalk.claude_side import encode_line
+from cctalk.claude_side import PREVIEW_LIMIT, encode_line
 
 RESTART = f"{MENTION}`cctalk codex` を起動し直してください"
 SWITCHED = (
@@ -466,13 +466,17 @@ def test_承認のボタンを押すとその要求IDにacceptかdeclineだけ�
 @pytest.mark.parametrize(
     ("command", "shows_buttons"),
     [
-        ("a" * 2986, True),
-        ("a" * 2987, False),
+        ("a" * (PREVIEW_LIMIT - 14), True),
+        ("a" * (PREVIEW_LIMIT - 13), False),
         ("echo ```x```", False),
     ],
-    ids=["表示がちょうど3000文字", "表示が3001文字", "コードブロックの区切りを含む"],
+    ids=[
+        "表示がちょうど上限の長さ",
+        "表示が上限を1文字超える",
+        "コードブロックの区切りを含む",
+    ],
 )
-def test_コマンドの表示が3000文字を超えるかコードブロックの区切りを含むとボタンを出さない(
+def test_コマンドの表示が上限を超えるかコードブロックの区切りを含むとボタンを出さない(
     socket_path, command, shows_buttons
 ):
     # 表示は「cwd: /work/cx」の行（13文字）、改行、コマンド
@@ -537,9 +541,10 @@ def test_ファイル変更の承認は直前に届いた変更の全件のパ�
 
 
 @pytest.mark.parametrize(
-    ("diff_length", "shows_buttons"), [(2981, True), (2982, False)]
+    ("diff_length", "shows_buttons"),
+    [(PREVIEW_LIMIT - 19, True), (PREVIEW_LIMIT - 18, False)],
 )
-def test_ファイル変更の表示が3000文字を超えるとボタンを出さない(
+def test_ファイル変更の表示が上限を超えるとボタンを出さない(
     socket_path, diff_length, shows_buttons
 ):
     # 表示は「add /work/cx/a.txt」の行（18文字）、改行、差分

@@ -12,7 +12,7 @@ from cctalk import config
 RECONNECT_SECONDS = 3
 ASK_TIMEOUT_SECONDS = 600
 LINE_LIMIT = 16 * 1024 * 1024
-PREVIEW_LIMIT = 3000
+PREVIEW_LIMIT = 10000
 # 「·」は、Claude Code が表示用に置き換えた文字の跡
 INCOMPLETE_MARKS = ("code points elided", "(value unserializable)", "[REDACTED]", "·")
 # 制御文字、双方向制御やゼロ幅などの書式文字、行・段落の区切り

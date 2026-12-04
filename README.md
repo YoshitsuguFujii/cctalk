@@ -173,7 +173,7 @@ By default a private channel notifies you only when you are mentioned. cctalk pu
 Buttons appear only for requests whose content can be shown in full, exactly as written. For the following, cctalk only posts `端末で対応してください` ("please handle this in the terminal"), so answer on the Mac.
 
 - Claude Code tools other than Bash (Write, Edit, MCP tools, and so on)
-- Requests whose display exceeds 3000 characters, contains elisions or redactions, or contains three backticks
+- Requests whose display exceeds 10000 characters, contains elisions or redactions, or contains three backticks
 - Codex requests involving network permission or additional permissions, and questions asking for secret input
 
 ### How approvals are displayed
