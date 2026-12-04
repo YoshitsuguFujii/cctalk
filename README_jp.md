@@ -166,6 +166,7 @@ Claude Code のセッションのチャンネルに画像を添えて投稿す�
 - すでにアプリを作ってある場合は、アプリの設定の OAuth & Permissions で Bot Token Scopes に `files:read` を足し、ワークスペースに入れ直してください
 - 受け取れるのは、10MB までの PNG・JPEG・GIF・WebP です。それ以外の添付は受け取りません
 - 画像は `~/.cctalk/run/<セッションの ID>/inbox/` に置き、その場所を Claude Code に伝えます。`cctalk claude` は、このフォルダだけを確認なしで読めるようにして起動します。セッションが終わると、フォルダごと消します
+- 画像の中の文字も、Claude Code への入力になります。信頼できない画面のスクリーンショットは、本文に書くときと同じ注意で送ってください
 - Codex のセッションでは受け取れません
 
 ### コンテキストの使用率
@@ -259,7 +260,7 @@ Codex。既定のサンドボックスは読み取りを制限しません。権
 ```toml
 [permissions.<名前>.filesystem]
 ":root" = "read"
-"/Users/<あなた>/.cctalk/config.toml" = "none"
+"/Users/<あなた>/.cctalk" = "none"
 ```
 
 ## 開発

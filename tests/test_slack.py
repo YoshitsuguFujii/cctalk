@@ -167,9 +167,19 @@ def test_画像を添えた投稿は添付の一覧と一緒に受け付ける()
         {**PNG, "size": IMAGE_LIMIT + 1},
         {**PNG, "url_private_download": "https://example.com/a.png"},
         {**PNG, "url_private_download": "http://files.slack.com/a.png"},
+        {**PNG, "url_private_download": "https://a:b@files.slack.com/a.png"},
+        {**PNG, "url_private_download": "https://files.slack.com:8443/a.png"},
         {"mimetype": "image/png", "size": 4},
     ],
-    ids=["画像でない", "大きすぎる", "Slack 以外の場所", "https でない", "場所が無い"],
+    ids=[
+        "画像でない",
+        "大きすぎる",
+        "Slack 以外の場所",
+        "https でない",
+        "利用者名つきの場所",
+        "別のポート",
+        "場所が無い",
+    ],
 )
 def test_受け取れない添付は取りに行かずに断る(monkeypatch, file):
     fetched = []

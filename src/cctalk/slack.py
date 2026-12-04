@@ -93,6 +93,16 @@ class OwnerGate:
         )
 
 
+def _is_slack_file(text: str) -> bool:
+    """bot のトークンを添えて取りに行ってよい場所か。"""
+    try:
+        url = urlsplit(text)
+        plain = url.username is None and url.port is None
+    except ValueError:
+        return False
+    return plain and (url.scheme, url.hostname) == ("https", FILE_HOST)
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """権限が無いと Slack はログインの画面へ転送する。転送先へトークンを送らないよう、転送には従わない。"""
 
@@ -169,16 +179,13 @@ class Slack:
         return renamed is not None
 
     async def download(self, file: dict) -> bytes | None:
-        url = urlsplit(str(file.get("url_private_download") or ""))
-        if file.get("mimetype") not in IMAGE_SUFFIXES or (url.scheme, url.hostname) != (
-            "https",
-            FILE_HOST,
-        ):
+        url = str(file.get("url_private_download") or "")
+        if file.get("mimetype") not in IMAGE_SUFFIXES or not _is_slack_file(url):
             return None
         size = file.get("size")
         if not isinstance(size, int) or size > IMAGE_LIMIT:
             return None
-        return await asyncio.to_thread(fetch_image, url.geturl(), self._web.token)
+        return await asyncio.to_thread(fetch_image, url, self._web.token)
 
     async def archive(self, channel: str) -> None:
         await self._call(self._web.conversations_archive, channel=channel)

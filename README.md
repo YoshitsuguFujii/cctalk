@@ -170,6 +170,7 @@ Post an image in a Claude Code session's channel and it is delivered along with 
 - If you already created the app, add `files:read` to Bot Token Scopes under OAuth & Permissions in the app settings, then reinstall it to the workspace
 - PNG, JPEG, GIF, and WebP up to 10 MB are accepted. Other attachments are not
 - Images are saved to `~/.cctalk/run/<session id>/inbox/` and Claude Code is told where they are. `cctalk claude` starts Claude Code with permission to read only that folder without asking. The folder is deleted when the session ends
+- Text inside an image is input to Claude Code too. Send a screenshot of an untrusted screen with the same care as pasting its text
 - Codex sessions do not receive images
 
 ### Context usage
@@ -263,7 +264,7 @@ Codex. The default sandbox does not restrict reads. Setting the path to `"none"`
 ```toml
 [permissions.<name>.filesystem]
 ":root" = "read"
-"/Users/<you>/.cctalk/config.toml" = "none"
+"/Users/<you>/.cctalk" = "none"
 ```
 
 ## Development
