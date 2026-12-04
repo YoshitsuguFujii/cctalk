@@ -10,7 +10,7 @@ Remotely control your local Claude Code and Codex sessions from Slack. No SSH, V
 
 - Only sessions started with the dedicated commands (`cctalk claude` / `cctalk codex`) are visible from Slack
 - Each session gets its own private channel with just you and the bot, so you can tell parallel sessions apart by channel name, even on an iPhone
-- It does five things: list sessions (the channel list), send instructions, receive response text, answer questions, and approve or deny execution requests
+- It does five things: list sessions (the channel list), send instructions (with images, for Claude Code), receive response text, answer questions, and approve or deny execution requests
 - It never reads the terminal screen or sends keystrokes. It uses only Claude Code's Channels and hooks, and Codex's app-server
 
 Verified with: macOS, Python 3.11 or newer, Claude Code 2.1.312, codex-cli 0.173.0. Channels is a research preview and app-server is experimental, so an update may break cctalk.
@@ -129,7 +129,7 @@ Starting a session creates a private channel named like `claude-<directory name>
 | What you want | How |
 |---|---|
 | List sessions | Look at the channel list in Slack (there is one unarchived channel per running session) |
-| Send an instruction | Write in the session's channel (writing inside a thread works the same) |
+| Send an instruction | Write in the session's channel (writing inside a thread works the same). Claude Code sessions also accept [images](#sending-images) |
 | Read responses | The final text of each turn is posted to the channel (including responses to instructions typed on the Mac) |
 | Answer a question | Press an option button. For free text and multi-select, write `answer <number> <answer>` (e.g. `answer 7 yes`, `answer 7 label1, label2`) |
 | Allow or deny execution | Press a button on the approval message |
@@ -233,6 +233,7 @@ For the sessions you enable, cctalk sends:
 - Questions and their options
 - Approval contents: commands and file-change diffs. Codex approvals also include the full working directory path, which contains your macOS user name
 - The name of the working directory (in the channel name and the first post)
+- Claude Code's context usage, and the fact that an automatic compaction started
 
 It does not send the terminal screen, tool output, or files as attachments.
 
