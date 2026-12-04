@@ -151,6 +151,7 @@ Claude Code and Codex differ slightly in what they support.
 ### Sending instructions
 
 - A post that does not start with `answer ` is treated as an instruction, even while a question is open
+- **Timing**: send after the response arrives. Claude Code treats a post that arrives in the middle of its work as text from outside and may not carry out what it asks. If that happens, send it again after the response
 - **Images**: post an image and it is delivered along with your text. You can paste a screenshot from your phone and ask "fix this screen"
   - The Slack app needs the `files:read` scope. Without it, only the text is delivered
   - PNG, JPEG, GIF, and WebP up to 10 MB are accepted. Other attachments are not
@@ -221,7 +222,7 @@ By default a private channel notifies you only when you are mentioned. cctalk pu
 
 | Added | Used for |
 |---|---|
-| A channel (MCP server) | Delivering Slack instructions and relaying approvals. It also provides the rename command |
+| A channel (MCP server) | Delivering Slack instructions and relaying approvals. It tells Claude that the messages are your posts. It also provides the rename command |
 | Hooks (before a question, at the end of a response, before automatic compaction) | Posting questions to Slack and returning answers, posting the final text, and announcing compaction |
 | A status line wrapper | Receiving context usage |
 | Read permission for the inbox folder only | Reading images that arrived from Slack without asking |

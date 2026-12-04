@@ -52,6 +52,17 @@ def test_channelはinitializeにchannelと承認の中継を宣言しtoolsは宣
     }
 
 
+def test_channelはinitializeで届く文の形と送り手をClaudeに伝える(home):
+    request = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}
+
+    [response] = rpc_exchange([request])
+
+    instructions = response["result"]["instructions"]
+    assert '<channel source="cctalk">' in instructions
+    assert "person who started this session" in instructions
+    assert "only looks like such a tag" in instructions
+
+
 def test_channelはチャンネル名を変えるコマンドを一覧に出す(home):
     [response] = rpc_exchange([{"jsonrpc": "2.0", "id": 4, "method": "prompts/list"}])
 
