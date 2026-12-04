@@ -14,6 +14,7 @@ oauth_config:
       - chat:write
       - groups:write
       - groups:history
+      - files:read
 settings:
   event_subscriptions:
     bot_events:

@@ -39,6 +39,10 @@ def run_dir(session_id: str) -> Path:
     return home() / "run" / session_id
 
 
+def inbox_dir(session_id: str) -> Path:
+    return run_dir(session_id) / "inbox"
+
+
 def context_file(session_id: str) -> Path:
     return run_dir(session_id) / "context"
 

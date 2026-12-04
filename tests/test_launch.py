@@ -19,6 +19,7 @@ FAKE_CLAUDE = """#!/bin/sh
 printf '%s\\n' "$@" > "$RECORD/argv"
 cp "$2" "$RECORD/mcp.json"
 cp "$4" "$RECORD/settings.json"
+[ -d "$(dirname "$4")/inbox" ] && touch "$RECORD/inbox_exists"
 exit 3
 """
 
@@ -119,6 +120,17 @@ def test_settings_jsonには質問とStopと自動要約のhookだけを足す(r
         "compact",
         session_id,
     ]
+
+
+def test_画像の受け取り用フォルダを作りそこだけをClaude_Codeが確認なしで読めるようにする(
+    record,
+):
+    launch()
+
+    run_dir = Path((record / "argv").read_text().splitlines()[3]).parent
+    settings = json.loads((record / "settings.json").read_text())
+    assert settings["permissions"] == {"allow": [f"Read(/{run_dir}/inbox/**)"]}
+    assert (record / "inbox_exists").exists()
 
 
 def status_line(record):

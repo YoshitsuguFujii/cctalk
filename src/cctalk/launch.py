@@ -25,6 +25,7 @@ def run_claude(args: list[str]) -> int:
     run_dir = config.run_dir(session_id)
     config.ensure_home()
     run_dir.mkdir(mode=0o700, parents=True)
+    config.inbox_dir(session_id).mkdir(mode=0o700)
     try:
         mcp, settings = _write_claude_files(run_dir, session_id)
         command = ["claude", "--mcp-config", str(mcp), "--settings", str(settings)]
@@ -124,7 +125,13 @@ def _write_claude_files(run_dir: Path, session_id: str) -> tuple[Path, Path]:
         "Stop": [{"hooks": [stop]}],
         "PreCompact": [{"matcher": "auto", "hooks": [compact]}],
     }
-    settings = {"hooks": hooks, "statusLine": _status_line(session_id)}
+    # Slack から届いた画像は作業フォルダの外に置く。読むたびの承認は Slack から答えられないので、そこだけ許可する
+    inbox = f"Read(/{config.inbox_dir(session_id)}/**)"
+    settings = {
+        "hooks": hooks,
+        "statusLine": _status_line(session_id),
+        "permissions": {"allow": [inbox]},
+    }
     mcp_path, settings_path = run_dir / "mcp.json", run_dir / "settings.json"
     mcp_path.write_text(json.dumps(mcp, ensure_ascii=False))
     settings_path.write_text(json.dumps(settings, ensure_ascii=False))

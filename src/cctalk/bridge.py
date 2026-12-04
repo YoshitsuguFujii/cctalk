@@ -21,9 +21,11 @@ from cctalk.config import (
     codex_socket,
     config_path,
     ensure_home,
+    inbox_dir,
     load_config,
 )
 from cctalk.slack import (
+    IMAGE_SUFFIXES,
     Action,
     Message,
     OwnerGate,
@@ -38,6 +40,12 @@ from cctalk.slack import (
 ANSWER = re.compile(r"answer (\d+) (.+)", re.DOTALL)
 BEHAVIORS = ("allow", "deny")
 CONTEXT_FROM, CONTEXT_STEP = 40, 10
+NOT_RECEIVED = (
+    "受け取れなかった添付があります。受け取れるのは 10MB までの画像（PNG・JPEG・GIF・WebP）です。"
+    "Slack アプリに files:read の権限が無い場合と、"
+    "セッションが画像に対応する前の cctalk で起動されている場合も受け取れません"
+)
+CLAUDE_ONLY = "添付の画像を受け取れるのは Claude Code のセッションだけです"
 
 
 @dataclass
@@ -179,7 +187,7 @@ class Bridge:
             channels = {s.channel: s for s in self._sessions.values()}
             incoming = self._gate.admit(payload, channels)
             if isinstance(incoming, Message):
-                await self._on_message(channels[incoming.channel], incoming.text)
+                await self._on_message(channels[incoming.channel], incoming)
             elif isinstance(incoming, Action):
                 await self._on_action(incoming)
         except Exception:  # noqa: BLE001 1件の処理の失敗でブリッジを止めない
@@ -397,13 +405,37 @@ class Bridge:
         if session is not None:
             await self._slack.post(session.channel, "自動要約（compact）が始まります")
 
-    async def _on_message(self, session: Session, text: str) -> None:
+    async def _on_message(self, session: Session, message: Message) -> None:
+        text = message.text
         if text.startswith("answer "):
             await self._on_answer(session, text)
         elif session.codex is not None:
-            await session.codex.start_turn(text)
+            if message.files:
+                await self._slack.post(session.channel, CLAUDE_ONLY)
+            if text:
+                await session.codex.start_turn(text)
         else:
-            await send_line(session.writer, {"type": "message", "text": text})
+            images = await self._save_images(session, message.files)
+            if text or images:
+                line = {"type": "message", "text": text, "images": images}
+                await send_line(session.writer, line)
+
+    async def _save_images(self, session: Session, files: tuple) -> list[str]:
+        saved = []
+        for file in files:
+            data = await self._slack.download(file)
+            if data is None:
+                continue
+            suffix = IMAGE_SUFFIXES[file["mimetype"]]
+            path = inbox_dir(session.id) / f"{secrets.token_hex(8)}{suffix}"
+            try:
+                path.write_bytes(data)
+            except OSError:
+                continue
+            saved.append(str(path))
+        if len(saved) < len(files):
+            await self._slack.post(session.channel, NOT_RECEIVED)
+        return saved
 
     async def _on_answer(self, session: Session, text: str) -> None:
         match = ANSWER.fullmatch(text)

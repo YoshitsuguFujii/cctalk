@@ -2,9 +2,17 @@ import asyncio
 import re
 
 import pytest
-from helpers import CONFIG, FakeWeb, action, message
+from helpers import CONFIG, PNG, FakeWeb, action, message
 
-from cctalk.slack import Action, Message, OwnerGate, Slack, channel_name
+from cctalk import slack
+from cctalk.slack import (
+    IMAGE_LIMIT,
+    Action,
+    Message,
+    OwnerGate,
+    Slack,
+    channel_name,
+)
 
 ACTIVE = {"C1"}
 
@@ -143,3 +151,39 @@ def test_Slackへの投稿が失敗しても例外を出さずに続ける():
             raise RuntimeError("network")
 
     assert asyncio.run(Slack(FailingWeb(), "U1").post("C1", "x")) is None
+
+
+def test_画像を添えた投稿は添付の一覧と一緒に受け付ける():
+    gate = OwnerGate(CONFIG)
+    payload = message("これ直して", "C1", subtype="file_share", files=[PNG])
+
+    assert gate.admit(payload, {"C1"}) == Message("これ直して", "C1", (PNG,))
+
+
+@pytest.mark.parametrize(
+    "file",
+    [
+        {**PNG, "mimetype": "application/pdf"},
+        {**PNG, "size": IMAGE_LIMIT + 1},
+        {**PNG, "url_private_download": "https://example.com/a.png"},
+        {**PNG, "url_private_download": "http://files.slack.com/a.png"},
+        {"mimetype": "image/png", "size": 4},
+    ],
+    ids=["画像でない", "大きすぎる", "Slack 以外の場所", "https でない", "場所が無い"],
+)
+def test_受け取れない添付は取りに行かずに断る(monkeypatch, file):
+    fetched = []
+    monkeypatch.setattr(slack, "fetch_image", lambda *a: fetched.append(a))
+
+    assert asyncio.run(Slack(FakeWeb(), "U1").download(file)) is None
+    assert fetched == []
+
+
+def test_画像はbotのトークンを添えてSlackから取りに行く(monkeypatch):
+    fetched = []
+    monkeypatch.setattr(
+        slack, "fetch_image", lambda url, token: fetched.append((url, token)) or b"png!"
+    )
+
+    assert asyncio.run(Slack(FakeWeb(), "U1").download(PNG)) == b"png!"
+    assert fetched == [(PNG["url_private_download"], "xoxb-dummy")]

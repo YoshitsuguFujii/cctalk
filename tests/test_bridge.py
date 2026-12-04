@@ -10,12 +10,13 @@ from helpers import (
     buttons,
     connect_claude,
     eventually,
+    image_post,
     message,
     running_bridge,
     shown_text,
 )
 
-from cctalk import config
+from cctalk import config, slack
 from cctalk.bridge import AlreadyRunning, Bridge
 from cctalk.claude_side import (
     PREVIEW_LIMIT,
@@ -1032,3 +1033,69 @@ def test_使用率を受け取れていないセッションの応答には使�
     post = asyncio.run(scenario())
 
     assert context_note(post) is None
+
+
+def test_画像を添えた投稿は画像をセッションの受け取り用フォルダに置き場所を添えて届ける(
+    socket_path, monkeypatch
+):
+    monkeypatch.setattr(slack, "fetch_image", lambda url, token: b"png!")
+
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web) as bridge:
+            session, room = await connect_claude(web, socket_path)
+            config.inbox_dir(session.id).mkdir(parents=True)
+            await bridge.handle_slack(image_post("この画面を直して", room))
+            [received] = await eventually(lambda: session.notifications(INSTRUCTION))
+            [saved] = config.inbox_dir(session.id).iterdir()
+            content = saved.read_bytes()
+            await session.stop()
+        return received["content"], saved, content, web.session_posts(room)
+
+    text, saved, content, posts = asyncio.run(scenario())
+
+    assert (saved.suffix, content) == (".png", b"png!")
+    assert text.startswith("この画面を直して\n")
+    assert text.endswith(f"- {saved}")
+    assert [p["text"] for p in posts] == ["終了しました"]
+
+
+def test_画像を取りに行けなければチャンネルに知らせて文章だけを届ける(
+    socket_path, monkeypatch
+):
+    monkeypatch.setattr(slack, "fetch_image", lambda url, token: None)
+
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web) as bridge:
+            session, room = await connect_claude(web, socket_path)
+            config.inbox_dir(session.id).mkdir(parents=True)
+            await bridge.handle_slack(image_post("この画面を直して", room))
+            [received] = await eventually(lambda: session.notifications(INSTRUCTION))
+            notice = await eventually(lambda: next(iter(web.session_posts(room)), None))
+            await session.stop()
+        return received["content"], notice["text"]
+
+    text, notice = asyncio.run(scenario())
+
+    assert text == "この画面を直して"
+    assert "files:read" in notice
+
+
+def test_文章の無い画像だけの投稿で画像を取りに行けなければ何も届けない(
+    socket_path, monkeypatch
+):
+    monkeypatch.setattr(slack, "fetch_image", lambda url, token: None)
+
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web) as bridge:
+            session, room = await connect_claude(web, socket_path)
+            await bridge.handle_slack(image_post("", room))
+            await eventually(lambda: web.session_posts(room))
+            await bridge.handle_slack(message("続き", room))
+            received = await eventually(lambda: session.notifications(INSTRUCTION))
+            await session.stop()
+        return [n["content"] for n in received]
+
+    assert asyncio.run(scenario()) == ["続き"]

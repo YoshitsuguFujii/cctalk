@@ -158,6 +158,16 @@ Claude Code の会話で、次のように打ちます（`/cctalk` まで打つ�
 - Claude Code が一言返事をします（コマンドの結果が会話に入るため）。その返事も Slack に投稿されます
 - Codex にはこのコマンドがありません。Slack でチャンネル名を手で変えてください。手で変えても、そのまま使えます
 
+### 画像を送る
+
+Claude Code のセッションのチャンネルに画像を添えて投稿すると、画像も一緒に届きます。iPhone のスクリーンショットを貼って「この画面を直して」と頼めます。
+
+- Slack アプリに `files:read` の権限が要ります。無くても cctalk は動きます。その場合、画像は受け取れず、文章だけが届きます
+- すでにアプリを作ってある場合は、アプリの設定の OAuth & Permissions で Bot Token Scopes に `files:read` を足し、ワークスペースに入れ直してください
+- 受け取れるのは、10MB までの PNG・JPEG・GIF・WebP です。それ以外の添付は受け取りません
+- 画像は `~/.cctalk/run/<セッションの ID>/inbox/` に置き、その場所を Claude Code に伝えます。`cctalk claude` は、このフォルダだけを確認なしで読めるようにして起動します。セッションが終わると、フォルダごと消します
+- Codex のセッションでは受け取れません
+
 ### コンテキストの使用率
 
 Claude Code のセッションでは、コンテキストの使用率が 40% 以上になると、10% 刻みを新しくまたいだ応答の末尾に `コンテキスト 53%` のように付きます。`/compact` するかどうかの目安にできます。
@@ -201,13 +211,14 @@ Claude Code のセッションでは、コンテキストの使用率が 40% 以
 
 ## Slack アプリの権限
 
-`manifest.yaml` が求める bot の権限は次の3つです。受け取るイベントは、プライベートチャンネルのメッセージ（`message.groups`）とボタンの操作だけです。
+`manifest.yaml` が求める bot の権限は次の4つです。`files:read` は、画像を送らないなら外しても動きます。受け取るイベントは、プライベートチャンネルのメッセージ（`message.groups`）とボタンの操作だけです。
 
 | 権限 | 使い道 |
 |---|---|
 | `chat:write` | 投稿と、承認・質問のメッセージの書き換え |
 | `groups:write` | セッションのチャンネルの作成、あなたの招待、名前の変更、アーカイブ |
 | `groups:history` | セッションのチャンネルに書いた内容の受け取り（bot が参加しているプライベートチャンネルだけ） |
+| `files:read` | セッションのチャンネルに貼られた画像の取得（任意） |
 
 ## Slack に送られるもの
 
@@ -240,7 +251,7 @@ cctalk はこれらを自動では設定しません。
 Claude Code（`~/.claude/settings.json` など）。Read ツールと `cat` を拒否します。任意のプログラム（`python3 -c` など）からの読み取りは、この規則では止まりません。
 
 ```json
-{"permissions": {"deny": ["Read(//Users/<あなた>/.cctalk/**)"]}}
+{"permissions": {"deny": ["Read(//Users/<あなた>/.cctalk/config.toml)"]}}
 ```
 
 Codex。既定のサンドボックスは読み取りを制限しません。権限プロファイルでパスを `"none"` にすると、OS の段階で読めなくなります（`codex sandbox -P <名前>` で確認）。
@@ -248,7 +259,7 @@ Codex。既定のサンドボックスは読み取りを制限しません。権
 ```toml
 [permissions.<名前>.filesystem]
 ":root" = "read"
-"/Users/<あなた>/.cctalk" = "none"
+"/Users/<あなた>/.cctalk/config.toml" = "none"
 ```
 
 ## 開発

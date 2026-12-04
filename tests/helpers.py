@@ -21,6 +21,8 @@ class FakeWeb:
     failing に入れたメソッドは、Slack の API エラーの代わりに例外を出す。
     """
 
+    token = "xoxb-dummy"
+
     def __init__(self, failing=()) -> None:
         self.failing = set(failing)
         self.created: list[dict] = []
@@ -298,3 +300,15 @@ async def register_codex(
     writer.write(encode_line(register))
     await writer.drain()
     return writer, await session_channel(web, session_id)
+
+
+PNG = {
+    "mimetype": "image/png",
+    "size": 4,
+    "url_private_download": "https://files.slack.com/files-pri/T1-F1/download/a.png",
+}
+
+
+def image_post(text: str, channel: str, *files: dict) -> dict:
+    """画像を添えた投稿。Slack は subtype を file_share にして届ける。"""
+    return message(text, channel, subtype="file_share", files=list(files or (PNG,)))

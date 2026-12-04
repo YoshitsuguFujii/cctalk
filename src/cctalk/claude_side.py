@@ -164,7 +164,8 @@ class Channel:
     def _from_bridge(self, message: dict) -> None:
         if message.get("type") == "message":
             self._notify(
-                "notifications/claude/channel", {"content": message["text"], "meta": {}}
+                "notifications/claude/channel",
+                {"content": _with_images(message), "meta": {}},
             )
         elif message.get("type") == "permission":
             params = {
@@ -179,6 +180,14 @@ class Channel:
     def _to_bridge(self, message: dict) -> None:
         if self._bridge is not None:
             self._bridge.write(encode_line(message))
+
+
+def _with_images(message: dict) -> str:
+    text, images = message["text"], message.get("images") or []
+    if not images:
+        return text
+    lines = ["添付の画像（Read で読んでください）:", *(f"- {path}" for path in images)]
+    return "\n".join([text, *lines] if text else lines)
 
 
 def _result(method: str, params: dict) -> dict | None:

@@ -162,6 +162,16 @@ In the Claude Code conversation, type the following (it shows up in the suggesti
 - Claude Code replies with a short message (the command's result enters the conversation). That reply is posted to Slack too
 - Codex has no such command. Rename the channel by hand in Slack. A channel renamed by hand keeps working
 
+### Sending images
+
+Post an image in a Claude Code session's channel and it is delivered along with your text. You can paste an iPhone screenshot and ask "fix this screen".
+
+- The Slack app needs the `files:read` scope. cctalk works without it; images are then not received and only the text is delivered
+- If you already created the app, add `files:read` to Bot Token Scopes under OAuth & Permissions in the app settings, then reinstall it to the workspace
+- PNG, JPEG, GIF, and WebP up to 10 MB are accepted. Other attachments are not
+- Images are saved to `~/.cctalk/run/<session id>/inbox/` and Claude Code is told where they are. `cctalk claude` starts Claude Code with permission to read only that folder without asking. The folder is deleted when the session ends
+- Codex sessions do not receive images
+
 ### Context usage
 
 In Claude Code sessions, once context usage reaches 40%, the response that first crosses each 10% step ends with a note such as `コンテキスト 53%` ("context 53%"). Use it to decide when to run `/compact`.
@@ -205,13 +215,14 @@ Buttons appear only for requests whose content can be shown in full, exactly as 
 
 ## Slack app permissions
 
-`manifest.yaml` requests these three bot scopes. The only events received are messages in private channels (`message.groups`) and button presses.
+`manifest.yaml` requests these four bot scopes. You can remove `files:read` if you do not send images. The only events received are messages in private channels (`message.groups`) and button presses.
 
 | Scope | Used for |
 |---|---|
 | `chat:write` | Posting, and rewriting approval and question messages |
 | `groups:write` | Creating session channels, inviting you, renaming, and archiving |
 | `groups:history` | Receiving what you write in session channels (only private channels the bot is a member of) |
+| `files:read` | Fetching images posted in session channels (optional) |
 
 ## What is sent to Slack
 
@@ -244,7 +255,7 @@ cctalk does not apply these for you.
 Claude Code (`~/.claude/settings.json` and similar). This denies the Read tool and `cat`. It does not stop reads from arbitrary programs (such as `python3 -c`).
 
 ```json
-{"permissions": {"deny": ["Read(//Users/<you>/.cctalk/**)"]}}
+{"permissions": {"deny": ["Read(//Users/<you>/.cctalk/config.toml)"]}}
 ```
 
 Codex. The default sandbox does not restrict reads. Setting the path to `"none"` in a permission profile blocks reads at the OS level (check with `codex sandbox -P <name>`).
@@ -252,7 +263,7 @@ Codex. The default sandbox does not restrict reads. Setting the path to `"none"`
 ```toml
 [permissions.<name>.filesystem]
 ":root" = "read"
-"/Users/<you>/.cctalk" = "none"
+"/Users/<you>/.cctalk/config.toml" = "none"
 ```
 
 ## Development

@@ -1,9 +1,11 @@
 import asyncio
 import secrets
 import sys
+import urllib.request
 from collections import deque
 from collections.abc import Container
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from cctalk.config import Config
 
@@ -14,12 +16,24 @@ SEEN_EVENTS = 500
 # リンクのプレビューを取りに行かせると、本文に書かれた URL へ利用者の操作なしでアクセスが飛ぶ
 NO_PREVIEW = {"unfurl_links": False, "unfurl_media": False}
 CHANNEL_NAME_LIMIT = 80
+# 利用者が書いた投稿の subtype。添付のある投稿は file_share で届く
+POSTS = (None, "file_share")
+IMAGE_SUFFIXES = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/gif": ".gif",
+    "image/webp": ".webp",
+}
+IMAGE_LIMIT = 10 * 1024 * 1024
+FILE_HOST = "files.slack.com"
+FETCH_TIMEOUT_SECONDS = 30
 
 
 @dataclass(frozen=True)
 class Message:
     text: str
     channel: str
+    files: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -49,14 +63,15 @@ class OwnerGate:
         owner = (payload.get("team_id"), event.get("user"))
         if owner != self._owner or event.get("channel") not in active_channels:
             return None
-        edited_or_bot = event.get("subtype") or event.get("bot_id")
+        edited_or_bot = event.get("subtype") not in POSTS or event.get("bot_id")
         if event.get("type") != "message" or edited_or_bot:
             return None
         event_id = payload.get("event_id")
         if not event_id or event_id in self._seen:
             return None
         self._seen.append(event_id)
-        return Message(unescape(event.get("text", "")), event["channel"])
+        files = tuple(event.get("files") or ())
+        return Message(unescape(event.get("text", "")), event["channel"], files)
 
     def _action(self, payload: dict, active_channels: Container[str]) -> Action | None:
         team, channel, user = (
@@ -76,6 +91,26 @@ class OwnerGate:
             channel,
             message_ts,
         )
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """権限が無いと Slack はログインの画面へ転送する。転送先へトークンを送らないよう、転送には従わない。"""
+
+    def redirect_request(self, *args):
+        return None
+
+
+def fetch_image(url: str, token: str) -> bytes | None:
+    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+    opener = urllib.request.build_opener(_NoRedirect)
+    try:
+        with opener.open(request, timeout=FETCH_TIMEOUT_SECONDS) as response:
+            if response.headers.get_content_type() not in IMAGE_SUFFIXES:
+                return None
+            data = response.read(IMAGE_LIMIT + 1)
+    except OSError:
+        return None
+    return data if len(data) <= IMAGE_LIMIT else None
 
 
 def channel_name(kind: str, directory: str) -> str:
@@ -132,6 +167,18 @@ class Slack:
             self._web.conversations_rename, channel=channel, name=name
         )
         return renamed is not None
+
+    async def download(self, file: dict) -> bytes | None:
+        url = urlsplit(str(file.get("url_private_download") or ""))
+        if file.get("mimetype") not in IMAGE_SUFFIXES or (url.scheme, url.hostname) != (
+            "https",
+            FILE_HOST,
+        ):
+            return None
+        size = file.get("size")
+        if not isinstance(size, int) or size > IMAGE_LIMIT:
+            return None
+        return await asyncio.to_thread(fetch_image, url.geturl(), self._web.token)
 
     async def archive(self, channel: str) -> None:
         await self._call(self._web.conversations_archive, channel=channel)
