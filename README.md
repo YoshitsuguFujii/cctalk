@@ -10,10 +10,10 @@ Remotely control your local Claude Code and Codex sessions from Slack. No SSH, V
 
 - Only sessions started with the dedicated commands (`cctalk claude` / `cctalk codex`) are visible from Slack
 - Each session gets its own private channel with just you and the bot, so you can tell parallel sessions apart by channel name, even on an iPhone
-- It does five things: list sessions (the channel list), send instructions (with images, for Claude Code), receive response text, answer questions, and approve or deny execution requests
+- From Slack you can do four things: send instructions (with images), read responses, answer questions, and allow or deny command execution
 - It never reads the terminal screen or sends keystrokes. It uses only Claude Code's Channels and hooks, and Codex's app-server
 
-Verified with: macOS, Python 3.11 or newer, Claude Code 2.1.312, codex-cli 0.173.0. Channels is a research preview and app-server is experimental, so an update may break cctalk.
+Verified with: macOS, Python 3.11 or newer, Claude Code 2.1.335, codex-cli 0.173.0. Channels is a research preview and app-server is experimental, so an update may break cctalk.
 
 The messages cctalk prints and posts are in Japanese. This document quotes them as they appear, with a translation.
 
@@ -129,68 +129,49 @@ Starting a session creates a private channel named like `claude-<directory name>
 | What you want | How |
 |---|---|
 | List sessions | Look at the channel list in Slack (there is one unarchived channel per running session) |
-| Send an instruction | Write in the session's channel (writing inside a thread works the same). Claude Code sessions also accept [images](#sending-images) |
+| Send an instruction | Write in the session's channel (writing inside a thread works the same). You can attach images |
 | Read responses | The final text of each turn is posted to the channel (including responses to instructions typed on the Mac) |
-| Answer a question | Press an option button. For free text and multi-select, write `answer <number> <answer>` (e.g. `answer 7 yes`, `answer 7 label1, label2`) |
+| Answer a question | Press an option button. For free text and multi-select, write `answer <number> <answer>` |
 | Allow or deny execution | Press a button on the approval message |
+| Rename the channel | Type `/mcp__cctalk__rename <name>` in the Claude Code conversation |
 
-- Questions appear one at a time with a number such as `Q7`. `answer` only takes effect when the number matches the question currently shown and it is written in that session's channel
+The bridge accepts only posts and button presses from the configured workspace and user, in the channel of a running session. Everything else is silently dropped.
+
+Claude Code and Codex differ slightly in what they support.
+
+| | Claude Code | Codex |
+|---|---|---|
+| Text instructions, responses, questions, approvals | Yes | Yes |
+| Sending images | Yes | No |
+| Context usage and the automatic compaction notice | Shown | Not shown |
+| Renaming the channel from the conversation | Yes | No (rename it by hand in Slack; it keeps working) |
+
+### Sending instructions
+
 - A post that does not start with `answer ` is treated as an instruction, even while a question is open
-- The bridge accepts only posts and button presses from the configured workspace and user, in the channel of a running session. Everything else is silently dropped
+- **Images**: post an image and it is delivered along with your text. You can paste an iPhone screenshot and ask "fix this screen"
+  - The Slack app needs the `files:read` scope. Without it, only the text is delivered
+  - PNG, JPEG, GIF, and WebP up to 10 MB are accepted. Other attachments are not
+  - Text inside an image is input to Claude Code too. Send a screenshot of an untrusted screen with the same care as pasting its text
+- **Skills and commands**: Slack treats a post starting with `/` as its own command, so writing `/skill-name` never reaches the channel
+  - Ask for a skill in plain words, such as "use the keybindings-help skill". Claude Code invokes it by itself
+  - Skills set to run only when the user types them (`disable-model-invocation`) and built-in commands (`/clear`, `/compact`, `/model`, and so on) cannot be run from Slack. Type those in the terminal
+
+### Reading responses
+
+- The final text of each turn is posted with its headings and tables intact. Intermediate progress is not posted
+- **Context usage**: once usage reaches 40%, the response that first crosses each 10% step ends with a note such as `コンテキスト 53%` ("context 53%"). Use it to decide when to run `/compact`. The number is the one Claude Code shows in the status line, rounded down. No note is added before the first response arrives
+- **Automatic compaction notice**: when Claude Code starts an automatic compaction, cctalk posts `自動要約（compact）が始まります` ("automatic compaction is starting"). A manual `/compact` is not posted
+
+### Answering questions
+
+- Questions appear one at a time with a number such as `Q7`. Options can be answered with buttons
+- For free text and multi-select, write `answer 7 yes` or `answer 7 label1, label2`. `answer` only takes effect when the number matches the question currently shown and it is written in that session's channel
 - A Claude Code question falls back to the terminal dialog if left unanswered for 10 minutes. While it is waiting, you cannot answer it in the terminal
-- Approvals are one at a time. There is no "always allow"
-- When Claude Code starts an automatic compaction, cctalk posts `自動要約（compact）が始まります` ("automatic compaction is starting"). A manual `/compact` is not posted. Codex has no equivalent
 
-### Using skills and commands from Slack
+### Allowing or denying execution
 
-Slack treats a post starting with `/` as its own command, so writing `/skill-name` never reaches the channel.
-
-- Ask for a skill in plain words, such as "use the keybindings-help skill". Claude Code invokes it by itself
-- Skills set to run only when the user types them (`disable-model-invocation`) and built-in commands (`/clear`, `/compact`, `/model`, and so on) cannot be run from Slack. Type those in the terminal
-
-### Renaming a channel
-
-In the Claude Code conversation, type the following (it shows up in the suggestions once you type `/cctalk`).
-
-```
-/mcp__cctalk__rename fishing-app
-```
-
-- The channel becomes `fishing-app-<4 hex characters>`. The suffix keeps the name from colliding with archived channels
-- If the bridge restarts, the channel is recreated with the name you set. If the session itself restarts (including `--resume`), set it again
-- The name cannot contain spaces (anything after a space is ignored). Uppercase letters are lowercased and symbols become `-`
-- Claude Code replies with a short message (the command's result enters the conversation). That reply is posted to Slack too
-- Codex has no such command. Rename the channel by hand in Slack. A channel renamed by hand keeps working
-
-### Sending images
-
-Post an image in a Claude Code session's channel and it is delivered along with your text. You can paste an iPhone screenshot and ask "fix this screen".
-
-- The Slack app needs the `files:read` scope. cctalk works without it; images are then not received and only the text is delivered
-- If you already created the app, add `files:read` to Bot Token Scopes under OAuth & Permissions in the app settings, then reinstall it to the workspace
-- PNG, JPEG, GIF, and WebP up to 10 MB are accepted. Other attachments are not
-- Images are saved to `~/.cctalk/run/<session id>/inbox/` and Claude Code is told where they are. `cctalk claude` starts Claude Code with permission to read only that folder without asking. The folder is deleted when the session ends
-- Text inside an image is input to Claude Code too. Send a screenshot of an untrusted screen with the same care as pasting its text
-- Codex sessions do not receive images
-
-### Context usage
-
-In Claude Code sessions, once context usage reaches 40%, the response that first crosses each 10% step ends with a note such as `コンテキスト 53%` ("context 53%"). Use it to decide when to run `/compact`.
-
-- The number is the value Claude Code passes to the status line (`context_window.used_percentage`), rounded down
-- Only the status line command receives this value, so `cctalk claude` replaces the status line with a cctalk command for that session only. cctalk records the value, then passes the same input to your original status line command and prints its output as is. No settings file is modified, and plain `claude` is unaffected
-- The original command runs under `sh`. If it has not finished after 10 seconds, that refresh shows nothing. A project's status line runs only after you accept the workspace trust dialog, as usual
-- Your original status line is looked up in the project's `.claude/settings.local.json`, then `.claude/settings.json`, then `~/.claude/settings.json` (under `CLAUDE_CONFIG_DIR` if set). If your organization's managed settings set the status line, no usage note is added
-- There is no value until the first response arrives, so no note is added before that. Codex has no equivalent
-
-### Notifications
-
-By default a private channel notifies you only when you are mentioned. cctalk puts a mention of you (`@you`) at the start of posts that need a reply. Push notifications reach your iPhone only for those posts.
-
-- Mentioned: questions, approvals, the final text of each turn (only the first post when a long text is split), notices such as `端末で対応してください` ("please handle this in the terminal"), and the notice that a Codex session can no longer be controlled
-- Not mentioned: the session title, `終了しました` ("ended"), the automatic compaction notice, and replies to your own posts (such as "no pending question with that number")
-
-### What you cannot approve from Slack
+Approvals are one at a time. There is no "always allow".
 
 Buttons appear only for requests whose content can be shown in full, exactly as written. For the following, cctalk only posts `端末で対応してください` ("please handle this in the terminal"), so answer on the Mac.
 
@@ -198,14 +179,32 @@ Buttons appear only for requests whose content can be shown in full, exactly as 
 - Requests whose display exceeds 10000 characters, contains elisions or redactions, or contains three backticks
 - Codex requests involving network permission or additional permissions, and questions asking for secret input
 
-### How approvals are displayed
+What is displayed can look different from the real command.
 
 - A Claude Code Bash approval shows the command as Claude Code formats it for display. It can differ from the real command in two ways
   - Two or more consecutive spaces are collapsed into one (e.g. `echo 'a   b'` is shown as `echo 'a b'`)
   - Invisible characters such as zero-width characters are replaced with a single space
-- It is shown in JSON form, together with Claude Code's own description of the command (see the screenshot above). Quotes inside the command appear as `\"`, and newlines and tabs as `\n` and `\t`
+- It is shown in JSON form, together with Claude Code's own description of the command (see the screenshot at the top). Quotes inside the command appear as `\"`, and newlines and tabs as `\n` and `\t`
 - If the number of spaces or invisible characters might matter in a command, check it in the terminal before answering
 - A Codex approval shows the string received from Codex as is. No buttons appear for requests containing invisible characters or characters that change text direction
+
+### Channel names and notifications
+
+You can rename the channel from the Claude Code conversation (it shows up in the suggestions once you type `/cctalk`).
+
+```
+/mcp__cctalk__rename fishing-app
+```
+
+- The channel becomes `fishing-app-<4 hex characters>`. The suffix keeps the name from colliding with archived channels
+- The name cannot contain spaces (anything after a space is ignored). Uppercase letters are lowercased and symbols become `-`
+- The name survives a bridge restart. If the session itself restarts (including `--resume`), set it again
+- Claude Code replies with a short message (the command's result enters the conversation). That reply is posted to Slack too
+
+By default a private channel notifies you only when you are mentioned. cctalk puts a mention of you (`@you`) at the start of posts that need a reply. Push notifications reach your iPhone only for those posts.
+
+- Mentioned: questions, approvals, the final text of each turn (only the first post when a long text is split), notices such as `端末で対応してください` ("please handle this in the terminal"), and the notice that a Codex session can no longer be controlled
+- Not mentioned: the session title, `終了しました` ("ended"), the automatic compaction notice, and replies to your own posts (such as "no pending question with that number")
 
 ### Notes on Codex
 
@@ -214,16 +213,33 @@ Buttons appear only for requests whose content can be shown in full, exactly as 
 - If your Codex config routes approvals to automatic review (such as `approvals_reviewer = "guardian_subagent"` in `~/.codex/config.toml`), approvals never reach a human and do not appear in Slack. Start sessions you want to approve from Slack with `cctalk codex -c approvals_reviewer=user`
 - If `cctalk codex` is killed (SIGKILL), the app-server process may be left behind. It cannot be controlled from Slack, but stop it by hand if it bothers you
 
+## What `cctalk claude` adds to a session
+
+`cctalk claude` does not modify your settings files. It adds the following to the session it starts, and only to that session (passed with `claude`'s `--mcp-config` and `--settings`). Plain `claude` is unaffected.
+
+| Added | Used for |
+|---|---|
+| A channel (MCP server) | Delivering Slack instructions and relaying approvals. It also provides the rename command |
+| Hooks (before a question, at the end of a response, before automatic compaction) | Posting questions to Slack and returning answers, posting the final text, and announcing compaction |
+| A status line wrapper | Receiving context usage |
+| Read permission for the inbox folder only | Reading images that arrived from Slack without asking |
+
+- **Status line wrapper**: Claude Code passes context usage (`context_window.used_percentage`) only to the status line command. cctalk replaces the session's status line with its own command, which records the value, then passes the same input to your original command and prints its output as is
+  - Your original status line is looked up in the project's `.claude/settings.local.json`, then `.claude/settings.json`, then `~/.claude/settings.json` (under `CLAUDE_CONFIG_DIR` if set). A project's status line runs only after you accept the workspace trust dialog, as usual
+  - The original command runs under `sh`. If it has not finished after 10 seconds, that refresh shows nothing
+  - If your organization's managed settings set the status line, the wrapper does not take effect and no usage note is added
+- **Inbox folder**: images that arrive from Slack are saved to `~/.cctalk/run/<session id>/inbox/` and Claude Code is told where they are. The folder is deleted when the session ends
+
 ## Slack app permissions
 
-`manifest.yaml` requests these four bot scopes. You can remove `files:read` if you do not send images. The only events received are messages in private channels (`message.groups`) and button presses.
+`manifest.yaml` requests these four bot scopes. `files:read` is used only to receive images, so cctalk works without it. To add it later, add it to Bot Token Scopes under OAuth & Permissions in the app settings, then reinstall the app to the workspace. The only events received are messages in private channels (`message.groups`) and button presses.
 
 | Scope | Used for |
 |---|---|
 | `chat:write` | Posting, and rewriting approval and question messages |
 | `groups:write` | Creating session channels, inviting you, renaming, and archiving |
 | `groups:history` | Receiving what you write in session channels (only private channels the bot is a member of) |
-| `files:read` | Fetching images posted in session channels (optional) |
+| `files:read` | Fetching images posted in session channels |
 
 ## What is sent to Slack
 

@@ -41,9 +41,8 @@ ANSWER = re.compile(r"answer (\d+) (.+)", re.DOTALL)
 BEHAVIORS = ("allow", "deny")
 CONTEXT_FROM, CONTEXT_STEP = 40, 10
 NOT_RECEIVED = (
-    "受け取れなかった添付があります。受け取れるのは 10MB までの画像（PNG・JPEG・GIF・WebP）です。"
-    "Slack アプリに files:read の権限が無い場合と、"
-    "セッションが画像に対応する前の cctalk で起動されている場合も受け取れません"
+    "受け取れなかった添付があります。受け取れるのは 10MB までの画像（PNG・JPEG・GIF・WebP）で、"
+    "Slack アプリに files:read の権限が要ります"
 )
 CLAUDE_ONLY = "添付の画像を受け取れるのは Claude Code のセッションだけです"
 
