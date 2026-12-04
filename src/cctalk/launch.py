@@ -124,10 +124,31 @@ def _write_claude_files(run_dir: Path, session_id: str) -> tuple[Path, Path]:
         "Stop": [{"hooks": [stop]}],
         "PreCompact": [{"matcher": "auto", "hooks": [compact]}],
     }
+    settings = {"hooks": hooks, "statusLine": _status_line(session_id)}
     mcp_path, settings_path = run_dir / "mcp.json", run_dir / "settings.json"
     mcp_path.write_text(json.dumps(mcp, ensure_ascii=False))
-    settings_path.write_text(json.dumps({"hooks": hooks}, ensure_ascii=False))
+    settings_path.write_text(json.dumps(settings, ensure_ascii=False))
     return mcp_path, settings_path
+
+
+def _status_line(session_id: str) -> dict:
+    user = _user_status_line() or {"type": "command"}
+    original = [user["command"]] if user.get("command") else []
+    command = shlex.join(_cctalk("statusline", session_id, *original))
+    return {**user, "command": command}
+
+
+def _user_status_line() -> dict | None:
+    """--settings のステータス行は利用者のものを置き換えるので、置き換えられる側を Claude Code と同じ優先順位で探す。"""
+    claude_home = os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"
+    project = Path.cwd() / ".claude"
+    files = (project / "settings.local.json", project / "settings.json")
+    for path in (*files, Path(claude_home) / "settings.json"):
+        with contextlib.suppress(OSError, ValueError, AttributeError):
+            status = json.loads(path.read_text()).get("statusLine")
+            if isinstance(status, dict):
+                return status
+    return None
 
 
 def _run_foreground(command: list[str]) -> int:

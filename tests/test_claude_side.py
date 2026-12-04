@@ -5,7 +5,8 @@ import sys
 
 from helpers import FakeWeb, action, buttons, connect_claude, eventually, running_bridge
 
-from cctalk.claude_side import ask
+from cctalk import config
+from cctalk.claude_side import ask, context_used
 
 CCTALK = [sys.executable, "-I", "-m", "cctalk"]
 QUESTION = {
@@ -233,6 +234,47 @@ def test_hook_compactは自動要約が始まることをセッションのチ�
     # 終了コード 2 は要約を止め、標準出力の文字は要約への指示として使われる
     assert (returncode, stdout) == (0, b"")
     assert post["text"] == "自動要約（compact）が始まります"
+
+
+def run_statusline(session_id, status_input, *original):
+    return subprocess.run(
+        [*CCTALK, "statusline", session_id, *original],
+        input=json.dumps(status_input),
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+
+
+def test_statuslineは使用率を控え利用者のステータス行に同じ入力を渡してその出力を表示する(
+    home,
+):
+    config.run_dir("ab12cd34").mkdir(parents=True)
+    status_input = {"context_window": {"used_percentage": 53.4}, "model": "m"}
+
+    done = run_statusline("ab12cd34", status_input, "printf '[%s]' \"$(cat)\"")
+
+    assert done.stdout == f"[{json.dumps(status_input)}]"
+    assert context_used("ab12cd34") == 53
+
+
+def test_statuslineは利用者のステータス行が無ければ何も表示せず使用率だけを控える(home):
+    config.run_dir("ab12cd34").mkdir(parents=True)
+
+    done = run_statusline("ab12cd34", {"context_window": {"used_percentage": 41}})
+
+    assert (done.returncode, done.stdout) == (0, "")
+    assert context_used("ab12cd34") == 41
+
+
+def test_statuslineは使用率がまだ無い入力では控えた値を変えない(home):
+    config.run_dir("ab12cd34").mkdir(parents=True)
+    run_statusline("ab12cd34", {"context_window": {"used_percentage": 41}})
+
+    run_statusline("ab12cd34", {"context_window": {"used_percentage": None}})
+
+    assert context_used("ab12cd34") == 41
 
 
 def test_channelはブリッジに登録し承認の要求と応答を中継する(socket_path):

@@ -121,6 +121,61 @@ def test_settings_jsonには質問とStopと自動要約のhookだけを足す(r
     ]
 
 
+def status_line(record):
+    return json.loads((record / "settings.json").read_text())["statusLine"]
+
+
+def test_利用者のステータス行はそのコマンドを引き継いで包み表示の設定を保つ(
+    record, home, tmp_path, monkeypatch
+):
+    user = {"type": "command", "command": "bash ~/.claude/status.sh", "padding": 2}
+    (home / ".claude").mkdir()
+    (home / ".claude" / "settings.json").write_text(json.dumps({"statusLine": user}))
+    monkeypatch.chdir(tmp_path)
+
+    launch()
+
+    session_id = (record / "argv").read_text().splitlines()[1].split("/")[-2]
+    wrapped = status_line(record)
+    assert shlex.split(wrapped.pop("command")) == [
+        sys.executable,
+        "-I",
+        "-m",
+        "cctalk",
+        "statusline",
+        session_id,
+        "bash ~/.claude/status.sh",
+    ]
+    assert wrapped == {"type": "command", "padding": 2}
+
+
+def test_プロジェクトのステータス行はホームのものより優先して包む(
+    record, home, tmp_path, monkeypatch
+):
+    for folder, command in ((home, "echo home"), (tmp_path, "echo project")):
+        (folder / ".claude").mkdir()
+        settings = {"statusLine": {"type": "command", "command": command}}
+        (folder / ".claude" / "settings.json").write_text(json.dumps(settings))
+    monkeypatch.chdir(tmp_path)
+
+    launch()
+
+    assert shlex.split(status_line(record)["command"])[-1] == "echo project"
+
+
+def test_利用者にステータス行が無ければ使用率を受け取るコマンドだけを置く(
+    record, tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+
+    launch()
+
+    session_id = (record / "argv").read_text().splitlines()[1].split("/")[-2]
+    wrapped = status_line(record)
+    assert shlex.split(wrapped["command"])[-2:] == ["statusline", session_id]
+    assert wrapped["type"] == "command"
+
+
 def test_claudeが終わるとセッションの設定ファイルを消しclaudeの終了コードで終わる(
     record, home
 ):

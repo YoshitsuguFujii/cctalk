@@ -1,6 +1,8 @@
 import asyncio
+import contextlib
 import json
 import os
+import subprocess
 import sys
 import unicodedata
 from collections.abc import Callable
@@ -225,8 +227,44 @@ async def ask(
 
 
 async def stop(session_id: str, hook_input: dict, socket_path: Path) -> None:
-    text = hook_input.get("last_assistant_message") or ""
-    await _tell_bridge(socket_path, {"type": "stop", "id": session_id, "text": text})
+    message = {
+        "type": "stop",
+        "id": session_id,
+        "text": hook_input.get("last_assistant_message") or "",
+        "context": context_used(session_id),
+    }
+    await _tell_bridge(socket_path, message)
+
+
+def statusline_main(session_id: str, original: str | None) -> None:
+    """Claude Code がコンテキストの使用率を渡すのはステータス行のコマンドだけなので、利用者のステータス行を包んで受け取る。"""
+    raw = sys.stdin.read()
+    with contextlib.suppress(ValueError, OSError):
+        remember_context(session_id, json.loads(raw))
+    if original:
+        shown = subprocess.run(
+            original,
+            shell=True,
+            check=False,
+            input=raw,
+            text=True,
+            stdout=subprocess.PIPE,
+        )
+        sys.stdout.write(shown.stdout)
+
+
+def remember_context(session_id: str, status: dict) -> None:
+    used = (status.get("context_window") or {}).get("used_percentage")
+    # 最初の応答の前と要約の直後は値が無い。控えた値はそのまま残す
+    if isinstance(used, int | float):
+        config.context_file(session_id).write_text(str(int(used)))
+
+
+def context_used(session_id: str) -> int | None:
+    try:
+        return int(config.context_file(session_id).read_text())
+    except (OSError, ValueError):
+        return None
 
 
 async def _tell_bridge(socket_path: Path, message: dict) -> None:

@@ -151,17 +151,24 @@ class Slack:
         response = await self._call(self._web.chat_postMessage, **kwargs)
         return response["ts"] if response else None
 
-    async def post_final(self, channel: str, text: str) -> None:
-        for index, piece in enumerate(chunks(text)):
+    async def post_final(
+        self, channel: str, text: str, note: str | None = None
+    ) -> None:
+        pieces = chunks(text)
+        for index, piece in enumerate(pieces):
             # mrkdwn では見出し・太字・表が記号のまま出るので、Markdown を表示できるブロックに入れる
             blocks = [{"type": "markdown", "text": piece}]
             mention = f"<@{self._user}>" if index == 0 else ""
+            fallback = f"{mention} {escape(piece)}".strip()
             if mention:
                 blocks.insert(0, _section(mention))
+            if note and index == len(pieces) - 1:
+                blocks.append(_context(escape(note)))
+                fallback += f"\n{escape(note)}"
             await self._call(
                 self._web.chat_postMessage,
                 channel=channel,
-                text=f"{mention} {escape(piece)}".strip(),
+                text=fallback,
                 blocks=blocks,
                 **NO_PREVIEW,
             )
@@ -221,6 +228,10 @@ def question_blocks(number: int, question: dict, key: str) -> list[dict]:
 def _prefixed(blocks: list[dict], prefix: str) -> list[dict]:
     first, *rest = blocks
     return [_section(prefix + first["text"]["text"]), *rest]
+
+
+def _context(mrkdwn: str) -> dict:
+    return {"type": "context", "elements": [{"type": "mrkdwn", "text": mrkdwn}]}
 
 
 def _section(mrkdwn: str) -> dict:

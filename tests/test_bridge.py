@@ -15,8 +15,15 @@ from helpers import (
     shown_text,
 )
 
+from cctalk import config
 from cctalk.bridge import AlreadyRunning, Bridge
-from cctalk.claude_side import PREVIEW_LIMIT, ask, encode_line, stop
+from cctalk.claude_side import (
+    PREVIEW_LIMIT,
+    ask,
+    encode_line,
+    remember_context,
+    stop,
+)
 
 COLOR = {
     "question": "色は？",
@@ -945,3 +952,56 @@ def test_ブリッジを起動し直してもClaude_Codeのコマンドで付け
     name = asyncio.run(scenario())
 
     assert re.fullmatch(r"釣り-[0-9a-f]{4}", name)
+
+
+def context_note(post: dict) -> str | None:
+    notes = [b["elements"][0]["text"] for b in post["blocks"] if b["type"] == "context"]
+    return notes[0] if notes else None
+
+
+def test_使用率が40パーセント以上で10刻みを新しくまたいだ応答にだけ使用率を付ける(
+    socket_path,
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web):
+            session, room = await connect_claude(web, socket_path)
+            config.run_dir(session.id).mkdir(parents=True)
+            for count, used in enumerate([39, 53, 57, 61, 30, 45], start=1):
+                remember_context(
+                    session.id, {"context_window": {"used_percentage": used}}
+                )
+                reply = {"last_assistant_message": f"応答 {count}"}
+                await stop(session.id, reply, socket_path)
+                await eventually(
+                    lambda count=count: len(web.session_posts(room)) == count
+                )
+            await session.stop()
+        return web.session_posts(room)[:6]
+
+    posts = asyncio.run(scenario())
+
+    assert [context_note(post) for post in posts] == [
+        None,
+        "コンテキスト 53%",
+        None,
+        "コンテキスト 61%",
+        None,
+        "コンテキスト 45%",
+    ]
+    assert posts[1]["text"] == "<@U1> 応答 2\nコンテキスト 53%"
+
+
+def test_使用率を受け取れていないセッションの応答には使用率を付けない(socket_path):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web):
+            session, room = await connect_claude(web, socket_path)
+            await stop(session.id, {"last_assistant_message": "応答"}, socket_path)
+            post = await eventually(lambda: next(iter(web.session_posts(room)), None))
+            await session.stop()
+        return post
+
+    post = asyncio.run(scenario())
+
+    assert context_note(post) is None

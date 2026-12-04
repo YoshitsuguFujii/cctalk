@@ -1,13 +1,14 @@
 import sys
 
 from cctalk.bridge import bridge_main
-from cctalk.claude_side import channel_main, hook_main
+from cctalk.claude_side import channel_main, hook_main, statusline_main
 from cctalk.init import init_main
 from cctalk.launch import run_claude, run_codex
 
 USAGE = (
     "usage: cctalk init | cctalk bridge | cctalk claude [claude の引数...] | cctalk codex [codex の引数...]"
     " | cctalk channel <id> | cctalk hook <ask|stop|compact> <id>"
+    " | cctalk statusline <id> [元のコマンド]"
 )
 
 
@@ -26,6 +27,8 @@ def main(argv: list[str] | None = None) -> None:
         channel_main(rest[0])
     elif command == "hook" and len(rest) == 2 and rest[0] in ("ask", "stop", "compact"):
         hook_main(rest[0], rest[1])
+    elif command == "statusline" and len(rest) in (1, 2):
+        statusline_main(rest[0], rest[1] if len(rest) == 2 else None)
     else:
         sys.exit(USAGE)
 

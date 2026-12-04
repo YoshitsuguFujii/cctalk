@@ -36,6 +36,7 @@ from cctalk.slack import (
 ANSWER = re.compile(r"answer (\d+) (.+)", re.DOTALL)
 SESSION_ID = re.compile(r"[0-9a-f]{8}")
 BEHAVIORS = ("allow", "deny")
+CONTEXT_FROM, CONTEXT_STEP = 40, 10
 
 
 @dataclass
@@ -47,6 +48,7 @@ class Session:
     writer: asyncio.StreamWriter
     task: asyncio.Task
     codex: CodexConnection | None = None
+    context_step: int = 0
 
     @property
     def title(self) -> str:
@@ -386,7 +388,8 @@ class Bridge:
             return
         await self._expire_session(session.id)
         if request.get("text"):
-            await self._slack.post_final(session.channel, request["text"])
+            note = _context_note(session, request.get("context"))
+            await self._slack.post_final(session.channel, request["text"], note)
 
     async def _on_compact(self, request: dict, reader, writer) -> None:
         session = self._sessions.get(request.get("id"))
@@ -496,6 +499,14 @@ class Bridge:
             if pending.reply is not None:
                 pending.reply.cancel()
             await self._slack.update(pending.channel, pending.message_ts, text)
+
+
+def _context_note(session: Session, used) -> str | None:
+    if not isinstance(used, int):
+        return None
+    step = used // CONTEXT_STEP * CONTEXT_STEP
+    crossed, session.context_step = step != session.context_step, step
+    return f"コンテキスト {used}%" if crossed and step >= CONTEXT_FROM else None
 
 
 def _option_label(question: dict, choice: str) -> str | None:

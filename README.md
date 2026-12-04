@@ -162,6 +162,15 @@ In the Claude Code conversation, type the following (it shows up in the suggesti
 - Claude Code replies with a short message (the command's result enters the conversation). That reply is posted to Slack too
 - Codex has no such command. Rename the channel by hand in Slack. A channel renamed by hand keeps working
 
+### Context usage
+
+In Claude Code sessions, once context usage reaches 40%, the response that first crosses each 10% step ends with a note such as `コンテキスト 53%` ("context 53%"). Use it to decide when to run `/compact`.
+
+- The number is the value Claude Code passes to the status line (`context_window.used_percentage`), unchanged
+- Only the status line command receives this value, so `cctalk claude` replaces the status line with a cctalk command for that session only. cctalk records the value, then passes the same input to your original status line command and prints its output as is. No settings file is modified, and plain `claude` is unaffected
+- Your original status line is looked up in the project's `.claude/settings.local.json`, then `.claude/settings.json`, then `~/.claude/settings.json`. If your organization's managed settings set the status line, no usage note is added
+- There is no value until the first response arrives, so no note is added before that. Codex has no equivalent
+
 ### Notifications
 
 By default a private channel notifies you only when you are mentioned. cctalk puts a mention of you (`@you`) at the start of posts that need a reply. Push notifications reach your iPhone only for those posts.

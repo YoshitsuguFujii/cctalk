@@ -35,6 +35,10 @@ def run_dir(session_id: str) -> Path:
     return home() / "run" / session_id
 
 
+def context_file(session_id: str) -> Path:
+    return run_dir(session_id) / "context"
+
+
 def codex_socket(session_id: str) -> Path:
     return home() / "codex" / f"{session_id}.sock"
 
