@@ -209,6 +209,37 @@ def _result(method: str, params: dict) -> dict | None:
     return None
 
 
+def channel_main(session_id: str) -> None:
+    asyncio.run(_channel(session_id))
+
+
+async def _channel(session_id: str) -> None:
+    reader = asyncio.StreamReader(limit=LINE_LIMIT)
+    loop = asyncio.get_running_loop()
+    await loop.connect_read_pipe(
+        lambda: asyncio.StreamReaderProtocol(reader), sys.stdin
+    )
+    channel = Channel(session_id, os.getcwd(), config.bridge_socket(), _write_stdout)
+    bridge = asyncio.create_task(channel.run_bridge())
+    async for line in reader:
+        if line.strip():
+            channel.on_rpc(json.loads(line))
+    bridge.cancel()
+
+
+def _write_stdout(message: dict) -> None:
+    sys.stdout.write(json.dumps(message) + "\n")
+    sys.stdout.flush()
+
+
+def hook_main(mode: str, session_id: str) -> None:
+    hook_input = json.load(sys.stdin)
+    output = asyncio.run(HOOKS[mode](session_id, hook_input, config.bridge_socket()))
+    # 標準出力に書いたものは Claude Code が解釈する（質問の回答。自動要約では要約への指示になる）
+    if output is not None:
+        print(json.dumps(output, ensure_ascii=False))
+
+
 async def ask(
     session_id: str,
     hook_input: dict,
@@ -246,6 +277,26 @@ async def stop(session_id: str, hook_input: dict, socket_path: Path) -> None:
     await _tell_bridge(socket_path, message)
 
 
+async def compact(session_id: str, hook_input: dict, socket_path: Path) -> None:
+    await _tell_bridge(socket_path, {"type": "compact", "id": session_id})
+
+
+HOOKS = {"ask": ask, "stop": stop, "compact": compact}
+
+
+async def _tell_bridge(socket_path: Path, message: dict) -> None:
+    try:
+        _, writer = await asyncio.open_unix_connection(socket_path)
+    except OSError:
+        return
+    try:
+        await send_line(writer, message)
+        writer.close()
+        await writer.wait_closed()
+    except OSError:
+        pass
+
+
 def statusline_main(session_id: str, original: str | None) -> None:
     """Claude Code がコンテキストの使用率を渡すのはステータス行のコマンドだけなので、利用者のステータス行を包んで受け取る。"""
     raw = sys.stdin.read()
@@ -278,53 +329,3 @@ def context_used(session_id: str) -> int | None:
         return int(config.context_file(session_id).read_text())
     except (OSError, ValueError):
         return None
-
-
-async def _tell_bridge(socket_path: Path, message: dict) -> None:
-    try:
-        _, writer = await asyncio.open_unix_connection(socket_path)
-    except OSError:
-        return
-    try:
-        await send_line(writer, message)
-        writer.close()
-        await writer.wait_closed()
-    except OSError:
-        pass
-
-
-def channel_main(session_id: str) -> None:
-    asyncio.run(_channel(session_id))
-
-
-async def _channel(session_id: str) -> None:
-    reader = asyncio.StreamReader(limit=LINE_LIMIT)
-    loop = asyncio.get_running_loop()
-    await loop.connect_read_pipe(
-        lambda: asyncio.StreamReaderProtocol(reader), sys.stdin
-    )
-    channel = Channel(session_id, os.getcwd(), config.bridge_socket(), _write_stdout)
-    bridge = asyncio.create_task(channel.run_bridge())
-    async for line in reader:
-        if line.strip():
-            channel.on_rpc(json.loads(line))
-    bridge.cancel()
-
-
-def _write_stdout(message: dict) -> None:
-    sys.stdout.write(json.dumps(message) + "\n")
-    sys.stdout.flush()
-
-
-def hook_main(mode: str, session_id: str) -> None:
-    hook_input = json.load(sys.stdin)
-    if mode == "stop":
-        asyncio.run(stop(session_id, hook_input, config.bridge_socket()))
-        return
-    if mode == "compact":
-        message = {"type": "compact", "id": session_id}
-        asyncio.run(_tell_bridge(config.bridge_socket(), message))
-        return
-    output = asyncio.run(ask(session_id, hook_input, config.bridge_socket()))
-    if output is not None:
-        print(json.dumps(output, ensure_ascii=False))

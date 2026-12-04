@@ -1,12 +1,11 @@
 import sys
 
 from cctalk.bridge import bridge_main
-from cctalk.claude_side import channel_main, hook_main, statusline_main
+from cctalk.claude_side import HOOKS, channel_main, hook_main, statusline_main
 from cctalk.config import SESSION_ID
 from cctalk.init import init_main
 from cctalk.launch import run_claude, run_codex
 
-HOOKS = ("ask", "stop", "compact")
 USAGE = (
     "usage: cctalk init | cctalk bridge | cctalk claude [claude の引数...] | cctalk codex [codex の引数...]"
     " | cctalk channel <id> | cctalk hook <ask|stop|compact> <id>"
