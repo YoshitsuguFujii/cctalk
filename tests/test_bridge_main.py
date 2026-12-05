@@ -111,7 +111,7 @@ def test_設定ファイルが無ければcctalk_bridgeは理由を表示して�
     assert "設定ファイルがありません" in result.stderr
 
 
-def test_manifestが求めるbotの権限は投稿とチャンネルの操作と画像の取得の4つだけである():
+def test_manifestが求めるbotの権限は投稿とチャンネルの操作と画像の取得とリアクションの5つだけである():
     scopes = re.search(r"scopes:\n\s+bot:\n((?:\s+- .+\n)+)", MANIFEST.read_text())
 
     assert re.findall(r"- (.+)", scopes[1]) == [
@@ -119,6 +119,7 @@ def test_manifestが求めるbotの権限は投稿とチャンネルの操作と
         "groups:write",
         "groups:history",
         "files:read",
+        "reactions:write",
     ]
 
 

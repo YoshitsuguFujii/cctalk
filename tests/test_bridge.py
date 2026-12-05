@@ -10,6 +10,7 @@ from helpers import (
     buttons,
     connect_claude,
     eventually,
+    eyes,
     image_post,
     message,
     running_bridge,
@@ -1098,3 +1099,186 @@ def test_文章の無い画像だけの投稿で画像を取りに行けなけ�
         return [n["content"] for n in received]
 
     assert asyncio.run(scenario()) == ["続き"]
+
+
+# 作業中の表示
+
+
+def test_指示として届けた投稿に目のリアクションを付け応答が返ると外す(socket_path):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web) as bridge:
+            session, room = await connect_claude(web, socket_path)
+            post = message("テストを直して", room)
+            await bridge.handle_slack(post)
+            await eventually(lambda: session.notifications(INSTRUCTION))
+            removed_while_working = list(web.removed_reactions)
+            await stop(
+                session.id, {"last_assistant_message": "直しました"}, socket_path
+            )
+            await eventually(lambda: web.removed_reactions)
+            await session.stop()
+        return web, removed_while_working, eyes(room, post)
+
+    web, removed_while_working, expected = asyncio.run(scenario())
+
+    assert web.added_reactions == [expected]
+    assert removed_while_working == []
+    assert web.removed_reactions == [expected]
+
+
+def test_本文の無いStopが届いても指示の投稿のリアクションを外す(socket_path):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web) as bridge:
+            session, room = await connect_claude(web, socket_path)
+            post = message("テストを直して", room)
+            await bridge.handle_slack(post)
+            await stop(session.id, {"last_assistant_message": ""}, socket_path)
+            await eventually(lambda: web.removed_reactions)
+            await session.stop()
+        return web, eyes(room, post)
+
+    web, expected = asyncio.run(scenario())
+
+    assert web.removed_reactions == [expected]
+
+
+def test_文章の無い画像だけの投稿も画像を届けたらリアクションを付ける(
+    socket_path, monkeypatch
+):
+    monkeypatch.setattr(slack, "fetch_image", lambda url, token: b"png!")
+
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web) as bridge:
+            session, room = await connect_claude(web, socket_path)
+            config.inbox_dir(session.id).mkdir(parents=True)
+            post = image_post("", room)
+            await bridge.handle_slack(post)
+            await eventually(lambda: session.notifications(INSTRUCTION))
+            await session.stop()
+        return web, eyes(room, post)
+
+    web, expected = asyncio.run(scenario())
+
+    assert web.added_reactions == [expected]
+
+
+def test_文章が無く画像も受け取れず何も届けなかった投稿にはリアクションを付けない(
+    socket_path, monkeypatch
+):
+    monkeypatch.setattr(slack, "fetch_image", lambda url, token: None)
+
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web) as bridge:
+            session, room = await connect_claude(web, socket_path)
+            await bridge.handle_slack(image_post("", room))
+            await session.stop()
+        return web, session
+
+    web, session = asyncio.run(scenario())
+
+    assert session.notifications(INSTRUCTION) == []
+    assert web.added_reactions == []
+
+
+def test_質問への回答の投稿にはリアクションを付けない(socket_path):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web) as bridge:
+            session, channel = await connect_claude(web, socket_path)
+            asked = start_question(session, socket_path, [COLOR])
+            await next_post(web, channel, 0)
+            await bridge.handle_slack(message("answer 1 赤", channel))
+            output = await asked
+            await session.stop()
+        return web, output
+
+    web, output = asyncio.run(scenario())
+
+    assert output == expected_hook_output([COLOR], {"色は？": "赤"})
+    assert web.added_reactions == []
+
+
+def test_リアクションを付けられなくても指示は届き応答のあとにリアクションを外しにいかない(
+    socket_path,
+):
+    async def scenario():
+        web = FakeWeb(failing={"reactions_add"})
+        async with running_bridge(socket_path, web) as bridge:
+            session, room = await connect_claude(web, socket_path)
+            await bridge.handle_slack(message("テストを直して", room))
+            await eventually(lambda: session.notifications(INSTRUCTION))
+            await stop(
+                session.id, {"last_assistant_message": "直しました"}, socket_path
+            )
+            await eventually(lambda: web.session_posts(room))
+            await asyncio.sleep(0.1)
+            await session.stop()
+        return web, session
+
+    web, session = asyncio.run(scenario())
+
+    assert [n["content"] for n in session.notifications(INSTRUCTION)] == [
+        "テストを直して"
+    ]
+    assert web.removed_reactions == []
+
+
+def test_1回のターンに届けた投稿はすべて応答のあとに外し次のターンで外し直さない(
+    socket_path,
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web) as bridge:
+            session, room = await connect_claude(web, socket_path)
+            first, second, third = (message(t, room) for t in ("一", "二", "三"))
+            for post in (first, second):
+                await bridge.handle_slack(post)
+            await stop(session.id, {"last_assistant_message": ""}, socket_path)
+            await eventually(lambda: len(web.removed_reactions) == 2)
+            await bridge.handle_slack(third)
+            await stop(session.id, {"last_assistant_message": ""}, socket_path)
+            await eventually(lambda: eyes(room, third) in web.removed_reactions)
+            await session.stop()
+        return web, [eyes(room, post) for post in (first, second, third)]
+
+    web, expected = asyncio.run(scenario())
+
+    assert web.removed_reactions == expected
+
+
+def test_2つのセッションはそれぞれの応答で自分のチャンネルの投稿のリアクションだけを外す(
+    socket_path,
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web) as bridge:
+            first, first_room = await connect_claude(web, socket_path, "aaaa1111")
+            second, second_room = await connect_claude(web, socket_path, "bbbb2222")
+            first_post = message("1つ目への指示", first_room)
+            second_post = message("2つ目への指示", second_room)
+            await bridge.handle_slack(first_post)
+            await bridge.handle_slack(second_post)
+            await stop("aaaa1111", {"last_assistant_message": ""}, socket_path)
+            await eventually(lambda: web.removed_reactions)
+            await asyncio.sleep(0.1)
+            after_first = list(web.removed_reactions)
+            await stop("bbbb2222", {"last_assistant_message": ""}, socket_path)
+            await eventually(lambda: len(web.removed_reactions) > len(after_first))
+            await first.stop()
+            await second.stop()
+        return (
+            web,
+            after_first,
+            eyes(first_room, first_post),
+            eyes(second_room, second_post),
+        )
+
+    web, after_first, first_eyes, second_eyes = asyncio.run(scenario())
+
+    assert web.added_reactions == [first_eyes, second_eyes]
+    assert after_first == [first_eyes]
+    assert web.removed_reactions == [first_eyes, second_eyes]

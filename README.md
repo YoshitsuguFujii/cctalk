@@ -169,6 +169,8 @@ Claude Code and Codex differ slightly in what they support.
 ### Reading responses
 
 - The final text of each turn is posted with its headings and tables intact. Intermediate progress is not posted
+- **Working indicator**: when an instruction is received, an `:eyes:` reaction is added to your post. It is removed when the response arrives. `answer` replies do not get one
+  - The Slack app needs the `reactions:write` scope. Without it, instructions are still delivered and only the reaction is missing. If you installed the app before, [add the scope and reinstall the app](#slack-app-permissions)
 - **Context usage**: once usage reaches 40%, every response ends with a note such as `コンテキスト 53% 使用中` ("context 53% in use"). Use it to decide when to run `/compact`. The number is the one Claude Code shows in the status line, rounded down. No note is added before the first response arrives
 - **Automatic compaction notice**: when Claude Code starts an automatic compaction, cctalk posts `自動要約（compact）が始まります` ("automatic compaction is starting"). A manual `/compact` is not posted
 
@@ -241,7 +243,7 @@ By default a private channel notifies you only when you are mentioned. cctalk pu
 
 ## Slack app permissions
 
-`manifest.yaml` requests these four bot scopes. `files:read` is used only to receive images, so cctalk works without it. To add it later, add it to Bot Token Scopes under OAuth & Permissions in the app settings, then reinstall the app to the workspace. The only events received are messages in private channels (`message.groups`) and button presses.
+`manifest.yaml` requests these five bot scopes. `files:read` is used only to receive images and `reactions:write` only for the working indicator, so cctalk works without them. To add one later, add it to Bot Token Scopes under OAuth & Permissions in the app settings, then reinstall the app to the workspace. The only events received are messages in private channels (`message.groups`) and button presses.
 
 | Scope | Used for |
 |---|---|
@@ -249,6 +251,7 @@ By default a private channel notifies you only when you are mentioned. cctalk pu
 | `groups:write` | Creating session channels, inviting you, renaming, and archiving |
 | `groups:history` | Receiving what you write in session channels (only private channels the bot is a member of) |
 | `files:read` | Fetching images posted in session channels |
+| `reactions:write` | Adding and removing the `:eyes:` reaction on posts received as instructions |
 
 ## What is sent to Slack
 
@@ -270,7 +273,7 @@ Do not start work sessions with `cctalk claude` / `cctalk codex`.
   - The approval buttons are the last safeguard. Do not combine cctalk with options that skip approvals (such as `--dangerously-skip-permissions`, auto mode, or Codex settings that never ask). With those, whatever is written in Slack runs without anyone confirming it
   - cctalk itself has no feature to start a session or change permission settings. But an approved command runs with your permissions, so someone who can approve commands can do those things through a command
 - **Token theft**: an agent running as the same macOS user may be able to read `~/.cctalk/config.toml`. cctalk has no secret management of its own. You can narrow this with the tools' official permission controls (below)
-  - A leaked bot token allows reading the private channels the bot is in (session channels, including archived ones), posting as the bot, and creating, renaming, and archiving private channels. It does not allow instructions or approvals in your name (the bridge accepts only events Slack delivers as your own actions)
+  - A leaked bot token allows reading the private channels the bot is in (session channels, including archived ones), posting and adding or removing reactions as the bot, and creating, renaming, and archiving private channels. It does not allow instructions or approvals in your name (the bridge accepts only events Slack delivers as your own actions)
   - A leaked app token (`xapp-`) lets someone open their own connection to receive the app's events. Slack spreads events across connections, so some of your posts and button presses could be read by them and never reach the bridge. It does not let them send events to the bridge
   - If either token leaks, regenerate it in the Slack app settings
 - **Dependence on experimental features**: cctalk stops working if the Channels or app-server specifications change

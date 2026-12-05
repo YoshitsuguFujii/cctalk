@@ -15,6 +15,7 @@ oauth_config:
       - groups:write
       - groups:history
       - files:read
+      - reactions:write
 settings:
   event_subscriptions:
     bot_events:

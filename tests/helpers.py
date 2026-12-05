@@ -31,6 +31,8 @@ class FakeWeb:
         self.renames: list[dict] = []
         self.posts: list[dict] = []
         self.updates: list[dict] = []
+        self.added_reactions: list[dict] = []
+        self.removed_reactions: list[dict] = []
 
     def conversations_create(self, **kwargs):
         self._fail_if("conversations_create")
@@ -59,6 +61,16 @@ class FakeWeb:
 
     def chat_update(self, **kwargs):
         self.updates.append(kwargs)
+        return {"ok": True}
+
+    def reactions_add(self, **kwargs):
+        self._fail_if("reactions_add")
+        self.added_reactions.append(kwargs)
+        return {"ok": True}
+
+    def reactions_remove(self, **kwargs):
+        self._fail_if("reactions_remove")
+        self.removed_reactions.append(kwargs)
         return {"ok": True}
 
     def in_channel(self, channel: str) -> list[dict]:
@@ -97,6 +109,11 @@ def message(text: str, channel: str, thread_ts: str | None = None, **overrides) 
     for key, value in overrides.items():
         (payload if key in ("team_id", "event_id") else event)[key] = value
     return payload
+
+
+def eyes(channel: str, post: dict) -> dict:
+    """指示を受け取った投稿に付け外しする、目のリアクション。"""
+    return {"channel": channel, "timestamp": post["event"]["ts"], "name": "eyes"}
 
 
 def action(

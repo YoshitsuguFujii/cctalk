@@ -6,7 +6,7 @@ import secrets
 import signal
 import sys
 import traceback
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 
@@ -56,6 +56,7 @@ class Session:
     writer: asyncio.StreamWriter
     task: asyncio.Task
     codex: CodexConnection | None = None
+    reacted_posts: list[str] = field(default_factory=list)
 
     @property
     def title(self) -> str:
@@ -323,6 +324,8 @@ class Bridge:
                 lambda p: p.session_id == session.id and p.request_id == request_id,
                 "回答済み",
             )
+        elif kind == "turn_ended":
+            await self._end_turn(session)
 
     async def _end_session(self, session: Session) -> None:
         if self._sessions.get(session.id) is session:
@@ -397,6 +400,7 @@ class Bridge:
         if request.get("text"):
             note = _context_note(request.get("context"))
             await self._slack.post_final(session.channel, request["text"], note)
+        await self._end_turn(session)
 
     async def _on_compact(self, request: dict, reader, writer) -> None:
         session = self._sessions.get(request.get("id"))
@@ -404,19 +408,30 @@ class Bridge:
             await self._slack.post(session.channel, "自動要約（compact）が始まります")
 
     async def _on_message(self, session: Session, message: Message) -> None:
+        if message.text.startswith("answer "):
+            await self._on_answer(session, message.text)
+            return
+        delivered = await self._deliver(session, message)
+        if delivered and await self._slack.add_reaction(session.channel, message.ts):
+            session.reacted_posts.append(message.ts)
+
+    async def _deliver(self, session: Session, message: Message) -> bool:
         text = message.text
-        if text.startswith("answer "):
-            await self._on_answer(session, text)
-        elif session.codex is not None:
+        if session.codex is not None:
             if message.files:
                 await self._slack.post(session.channel, CLAUDE_ONLY)
-            if text:
-                await session.codex.start_turn(text)
-        else:
-            images = await self._save_images(session, message.files)
-            if text or images:
-                line = {"type": "message", "text": text, "images": images}
-                await send_line(session.writer, line)
+            return bool(text) and await session.codex.start_turn(text)
+        images = await self._save_images(session, message.files)
+        if not (text or images):
+            return False
+        line = {"type": "message", "text": text, "images": images}
+        await send_line(session.writer, line)
+        return True
+
+    async def _end_turn(self, session: Session) -> None:
+        posts, session.reacted_posts = session.reacted_posts, []
+        for ts in posts:
+            await self._slack.remove_reaction(session.channel, ts)
 
     async def _save_images(self, session: Session, files: tuple) -> list[str]:
         saved = []

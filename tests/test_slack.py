@@ -18,17 +18,19 @@ ACTIVE = {"C1"}
 
 
 def test_所有者の有効なセッションのチャンネルへの投稿を受け付ける():
-    admitted = OwnerGate(CONFIG).admit(message("hello", "C1"), ACTIVE)
+    payload = message("hello", "C1")
 
-    assert admitted == Message("hello", "C1")
+    admitted = OwnerGate(CONFIG).admit(payload, ACTIVE)
+
+    assert admitted == Message("hello", "C1", payload["event"]["ts"])
 
 
 def test_スレッド内の返信もチャンネルへの投稿として受け付ける():
-    admitted = OwnerGate(CONFIG).admit(
-        message("hello", "C1", thread_ts="1.000"), ACTIVE
-    )
+    payload = message("hello", "C1", thread_ts="1.000")
 
-    assert admitted == Message("hello", "C1")
+    admitted = OwnerGate(CONFIG).admit(payload, ACTIVE)
+
+    assert admitted == Message("hello", "C1", payload["event"]["ts"])
 
 
 def test_Slackがエスケープした記号を元に戻して受け付ける():
@@ -157,7 +159,9 @@ def test_画像を添えた投稿は添付の一覧と一緒に受け付ける()
     gate = OwnerGate(CONFIG)
     payload = message("これ直して", "C1", subtype="file_share", files=[PNG])
 
-    assert gate.admit(payload, {"C1"}) == Message("これ直して", "C1", (PNG,))
+    assert gate.admit(payload, {"C1"}) == Message(
+        "これ直して", "C1", payload["event"]["ts"], (PNG,)
+    )
 
 
 @pytest.mark.parametrize(

@@ -133,15 +133,17 @@ class CodexConnection:
             finally:
                 reader.cancel()
 
-    async def start_turn(self, text: str) -> None:
+    async def start_turn(self, text: str) -> bool:
         if self._target is None:
             await self._notice(NO_TARGET)
-            return
+            return False
         params = {"threadId": self._target, "input": [{"type": "text", "text": text}]}
         try:
             await self._call("turn/start", params)
         except CodexError as error:
             await self._notice(f"指示を送れませんでした: {error}")
+            return False
+        return True
 
     async def decide(self, request_id, behavior: str) -> None:
         await self._respond(request_id, {"decision": DECISIONS[behavior]})
@@ -232,6 +234,8 @@ class CodexConnection:
             self._changes.pop(item.get("id"), None)
             if text := final_text(item):
                 await self._on_event({"type": "text", "text": text})
+        elif method == "turn/completed":
+            await self._on_event({"type": "turn_ended"})
 
     async def _on_status(self, params: dict) -> None:
         thread_id = params.get("threadId")
