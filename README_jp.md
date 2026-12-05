@@ -114,6 +114,12 @@ cctalk claude --continue
 - セッションを終了すると、そのチャンネルに「終了しました」と投稿してアーカイブします。以後は Slack から操作できません
 - ふだんどおり `claude` / `codex` で起動したセッションは、Slack から見えません
 
+環境変数もそのまま渡ります。cctalk が起動するのは `PATH` にある `claude` / `codex` で、シェルの alias は使いません。環境変数を付けるだけの alias を使っているなら、その変数を `cctalk` の前に書いてください。たとえば、Claude Code の設定フォルダを分けて使うときはこう打ちます。
+
+```sh
+CLAUDE_CONFIG_DIR="$HOME/.claude-b" cctalk claude
+```
+
 ### `cctalk claude` の起動時に出る警告
 
 ![「Loading development channels」の警告](docs/images/development-channels-warning.png)

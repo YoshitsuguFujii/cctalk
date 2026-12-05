@@ -118,6 +118,12 @@ cctalk claude --continue
 - When a session ends, cctalk posts `終了しました` ("ended") to its channel and archives it. After that it cannot be controlled from Slack
 - Sessions started the usual way with `claude` / `codex` are not visible from Slack
 
+Environment variables are passed through as well. cctalk runs the `claude` / `codex` on your `PATH`, not shell aliases, so if an alias only adds an environment variable, put the variable before `cctalk`. For example, to use a separate Claude Code configuration directory:
+
+```sh
+CLAUDE_CONFIG_DIR="$HOME/.claude-b" cctalk claude
+```
+
 ### The warning when `cctalk claude` starts
 
 ![The "Loading development channels" warning](docs/images/development-channels-warning.png)
