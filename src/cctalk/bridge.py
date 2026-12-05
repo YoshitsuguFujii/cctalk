@@ -56,13 +56,19 @@ class Session:
     writer: asyncio.StreamWriter
     task: asyncio.Task
     codex: CodexConnection | None = None
-    reaction_requests: list[tuple[str, asyncio.Task[bool]]] = field(
-        default_factory=list
-    )
+    reactions: list["Reaction"] = field(default_factory=list)
 
     @property
     def title(self) -> str:
         return f"[{self.kind}] {self.name} ({self.id})"
+
+
+@dataclass(frozen=True)
+class Reaction:
+    """指示の投稿に付ける作業中の目印。adding は付ける処理で、付いたら True を返す。"""
+
+    ts: str
+    adding: asyncio.Task
 
 
 @dataclass(frozen=True)
@@ -400,7 +406,7 @@ class Bridge:
         if session is None:
             return
         # 投稿のあとで取り出すと、投稿している間に届いた次の指示の目印まで外す
-        reactions = _take_reaction_requests(session)
+        reactions = _take_reactions(session)
         await self._expire_session(session.id)
         if request.get("text"):
             note = _context_note(request.get("context"))
@@ -422,7 +428,7 @@ class Bridge:
         adding = asyncio.create_task(
             self._slack.add_reaction(session.channel, message.ts)
         )
-        session.reaction_requests.append((message.ts, adding))
+        session.reactions.append(Reaction(message.ts, adding))
         await adding
 
     async def _deliver(self, session: Session, message: Message) -> bool:
@@ -439,13 +445,13 @@ class Bridge:
         return True
 
     async def _end_turn(self, session: Session) -> None:
-        reactions = _take_reaction_requests(session)
+        reactions = _take_reactions(session)
         await self._remove_reactions(session.channel, reactions)
 
-    async def _remove_reactions(self, channel: str, requests: list) -> None:
-        for ts, adding in requests:
-            if await adding:
-                await self._slack.remove_reaction(channel, ts)
+    async def _remove_reactions(self, channel: str, reactions: list[Reaction]) -> None:
+        for reaction in reactions:
+            if await reaction.adding:
+                await self._slack.remove_reaction(channel, reaction.ts)
 
     async def _save_images(self, session: Session, files: tuple) -> list[str]:
         saved = []
@@ -561,9 +567,9 @@ class Bridge:
             await self._slack.update(pending.channel, pending.message_ts, text)
 
 
-def _take_reaction_requests(session: Session) -> list:
-    requests, session.reaction_requests = session.reaction_requests, []
-    return requests
+def _take_reactions(session: Session) -> list[Reaction]:
+    reactions, session.reactions = session.reactions, []
+    return reactions
 
 
 def _context_note(used) -> str | None:
