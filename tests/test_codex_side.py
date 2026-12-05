@@ -827,6 +827,44 @@ def test_中断や失敗で終わったターンでもリアクションを外�
     assert scene.web.removed_reactions == [expected]
 
 
+def test_リアクションを付ける要求がSlackから返る前にターンが終わっても付いたあとに外す(
+    socket_path,
+):
+    async def scenario():
+        async with codex_scene(socket_path) as scene:
+            scene.web.held.add("reactions_add")
+            post = message("テストを直して", scene.channel)
+            handling = asyncio.create_task(scene.bridge.handle_slack(post))
+            await eventually(lambda: scene.server.requests("turn/start"))
+            await scene.server.send("item/completed", final_item("t-user", "直した"))
+            await scene.server.send("turn/completed", turn_completed())
+            await eventually(lambda: scene.texts())
+            await asyncio.sleep(0.1)
+            scene.web.release()
+            await handling
+            await eventually(lambda: scene.web.removed_reactions)
+        return scene, eyes(scene.channel, post)
+
+    scene, expected = asyncio.run(scenario())
+
+    assert scene.web.added_reactions == [expected]
+    assert scene.web.removed_reactions == [expected]
+
+
+def test_TUIでスレッドが切り替わったら指示の投稿のリアクションを外す(socket_path):
+    async def scenario():
+        async with codex_scene(socket_path) as scene:
+            post = await scene.reply("テストを直して")
+            await switch_by_started(scene)
+            await eventually(lambda: scene.web.removed_reactions)
+        return scene, eyes(scene.channel, post)
+
+    scene, expected = asyncio.run(scenario())
+
+    assert scene.texts() == [SWITCHED]
+    assert scene.web.removed_reactions == [expected]
+
+
 def test_対象でないスレッドのターンの終わりではリアクションを外さない(socket_path):
     async def scenario():
         async with codex_scene(socket_path, threads=(USER, SUBAGENT)) as scene:

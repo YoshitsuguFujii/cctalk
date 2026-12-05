@@ -56,7 +56,9 @@ class Session:
     writer: asyncio.StreamWriter
     task: asyncio.Task
     codex: CodexConnection | None = None
-    reacted_posts: list[str] = field(default_factory=list)
+    reaction_requests: list[tuple[str, asyncio.Task[bool]]] = field(
+        default_factory=list
+    )
 
     @property
     def title(self) -> str:
@@ -296,6 +298,7 @@ class Bridge:
         kind, request_id = event["type"], event.get("request_id")
         if kind == "detached":
             await self._expire_session(session.id)
+            await self._end_turn(session)
         if kind == "text":
             await self._slack.post_final(session.channel, event["text"])
         elif kind == "notice":
@@ -411,9 +414,14 @@ class Bridge:
         if message.text.startswith("answer "):
             await self._on_answer(session, message.text)
             return
-        delivered = await self._deliver(session, message)
-        if delivered and await self._slack.add_reaction(session.channel, message.ts):
-            session.reacted_posts.append(message.ts)
+        if not await self._deliver(session, message):
+            return
+        # 付いたのを待ってから一覧に入れると、その間に届いたターンの終わりで外し損ねる
+        adding = asyncio.create_task(
+            self._slack.add_reaction(session.channel, message.ts)
+        )
+        session.reaction_requests.append((message.ts, adding))
+        await adding
 
     async def _deliver(self, session: Session, message: Message) -> bool:
         text = message.text
@@ -429,9 +437,10 @@ class Bridge:
         return True
 
     async def _end_turn(self, session: Session) -> None:
-        posts, session.reacted_posts = session.reacted_posts, []
-        for ts in posts:
-            await self._slack.remove_reaction(session.channel, ts)
+        requests, session.reaction_requests = session.reaction_requests, []
+        for ts, adding in requests:
+            if await adding:
+                await self._slack.remove_reaction(session.channel, ts)
 
     async def _save_images(self, session: Session, files: tuple) -> list[str]:
         saved = []

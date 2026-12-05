@@ -1,6 +1,7 @@
 import asyncio
 import itertools
 import json
+import threading
 from contextlib import asynccontextmanager
 
 from websockets.asyncio.server import unix_serve
@@ -19,12 +20,15 @@ class FakeWeb:
     """slack_sdk の WebClient のうち、ブリッジが使うメソッドだけを持つ偽物。
 
     failing に入れたメソッドは、Slack の API エラーの代わりに例外を出す。
+    held に入れたメソッドは、release() を呼ぶまで Slack から返らない。
     """
 
     token = "xoxb-dummy"
 
-    def __init__(self, failing=()) -> None:
+    def __init__(self, failing=(), held=()) -> None:
         self.failing = set(failing)
+        self.held = set(held)
+        self._released = threading.Event()
         self.created: list[dict] = []
         self.invites: list[dict] = []
         self.archived: list[str] = []
@@ -64,6 +68,7 @@ class FakeWeb:
         return {"ok": True}
 
     def reactions_add(self, **kwargs):
+        self._wait_if("reactions_add")
         self._fail_if("reactions_add")
         self.added_reactions.append(kwargs)
         return {"ok": True}
@@ -83,6 +88,14 @@ class FakeWeb:
     def updated_text(self, ts: str) -> str | None:
         texts = [u["text"] for u in self.updates if u["ts"] == ts]
         return texts[-1] if texts else None
+
+    def release(self) -> None:
+        self._released.set()
+
+    def _wait_if(self, method: str) -> None:
+        # 期限が無いと、解放し忘れたテストがスレッドを残して終わらなくなる
+        if method in self.held:
+            self._released.wait(timeout=2)
 
     def _fail_if(self, method: str) -> None:
         if method in self.failing:

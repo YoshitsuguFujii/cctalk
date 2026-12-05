@@ -1144,6 +1144,33 @@ def test_本文の無いStopが届いても指示の投稿のリアクション�
     assert web.removed_reactions == [expected]
 
 
+def test_リアクションを付ける要求がSlackから返る前にStopが届いても付いたあとに外す(
+    socket_path,
+):
+    async def scenario():
+        web = FakeWeb(held={"reactions_add"})
+        async with running_bridge(socket_path, web) as bridge:
+            session, room = await connect_claude(web, socket_path)
+            post = message("テストを直して", room)
+            handling = asyncio.create_task(bridge.handle_slack(post))
+            await eventually(lambda: session.notifications(INSTRUCTION))
+            await stop(
+                session.id, {"last_assistant_message": "直しました"}, socket_path
+            )
+            await eventually(lambda: web.session_posts(room))
+            await asyncio.sleep(0.1)
+            web.release()
+            await handling
+            await eventually(lambda: web.removed_reactions)
+            await session.stop()
+        return web, eyes(room, post)
+
+    web, expected = asyncio.run(scenario())
+
+    assert web.added_reactions == [expected]
+    assert web.removed_reactions == [expected]
+
+
 def test_文章の無い画像だけの投稿も画像を届けたらリアクションを付ける(
     socket_path, monkeypatch
 ):
