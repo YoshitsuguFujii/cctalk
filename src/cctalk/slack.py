@@ -27,12 +27,14 @@ IMAGE_SUFFIXES = {
 IMAGE_LIMIT = 10 * 1024 * 1024
 FILE_HOST = "files.slack.com"
 FETCH_TIMEOUT_SECONDS = 30
+WORKING_REACTION = "eyes"
 
 
 @dataclass(frozen=True)
 class Message:
     text: str
     channel: str
+    ts: str
     files: tuple = ()
 
 
@@ -71,7 +73,8 @@ class OwnerGate:
             return None
         self._seen.append(event_id)
         files = tuple(event.get("files") or ())
-        return Message(unescape(event.get("text", "")), event["channel"], files)
+        text = unescape(event.get("text", ""))
+        return Message(text, event["channel"], event["ts"], files)
 
     def _action(self, payload: dict, active_channels: Container[str]) -> Action | None:
         team, channel, user = (
@@ -186,6 +189,23 @@ class Slack:
         if not isinstance(size, int) or size > IMAGE_LIMIT:
             return None
         return await asyncio.to_thread(fetch_image, url, self._web.token)
+
+    async def add_reaction(self, channel: str, ts: str) -> bool:
+        added = await self._call(
+            self._web.reactions_add,
+            channel=channel,
+            timestamp=ts,
+            name=WORKING_REACTION,
+        )
+        return added is not None
+
+    async def remove_reaction(self, channel: str, ts: str) -> None:
+        await self._call(
+            self._web.reactions_remove,
+            channel=channel,
+            timestamp=ts,
+            name=WORKING_REACTION,
+        )
 
     async def archive(self, channel: str) -> None:
         await self._call(self._web.conversations_archive, channel=channel)

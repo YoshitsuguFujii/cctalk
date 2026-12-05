@@ -6,7 +6,7 @@ import secrets
 import signal
 import sys
 import traceback
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 
@@ -56,10 +56,19 @@ class Session:
     writer: asyncio.StreamWriter
     task: asyncio.Task
     codex: CodexConnection | None = None
+    reactions: list["Reaction"] = field(default_factory=list)
 
     @property
     def title(self) -> str:
         return f"[{self.kind}] {self.name} ({self.id})"
+
+
+@dataclass(frozen=True)
+class Reaction:
+    """指示の投稿に付ける作業中の目印。adding は付ける処理で、付いたら True を返す。"""
+
+    ts: str
+    adding: asyncio.Task
 
 
 @dataclass(frozen=True)
@@ -295,6 +304,7 @@ class Bridge:
         kind, request_id = event["type"], event.get("request_id")
         if kind == "detached":
             await self._expire_session(session.id)
+            await self._end_turn(session)
         if kind == "text":
             await self._slack.post_final(session.channel, event["text"])
         elif kind == "notice":
@@ -323,6 +333,8 @@ class Bridge:
                 lambda p: p.session_id == session.id and p.request_id == request_id,
                 "回答済み",
             )
+        elif kind == "turn_ended":
+            await self._end_turn(session)
 
     async def _end_session(self, session: Session) -> None:
         if self._sessions.get(session.id) is session:
@@ -393,10 +405,13 @@ class Bridge:
         session = self._sessions.get(request.get("id"))
         if session is None:
             return
+        # 投稿のあとで取り出すと、投稿している間に届いた次の指示の目印まで外す
+        reactions = _take_reactions(session)
         await self._expire_session(session.id)
         if request.get("text"):
             note = _context_note(request.get("context"))
             await self._slack.post_final(session.channel, request["text"], note)
+        await self._remove_reactions(session.channel, reactions)
 
     async def _on_compact(self, request: dict, reader, writer) -> None:
         session = self._sessions.get(request.get("id"))
@@ -404,19 +419,39 @@ class Bridge:
             await self._slack.post(session.channel, "自動要約（compact）が始まります")
 
     async def _on_message(self, session: Session, message: Message) -> None:
+        if message.text.startswith("answer "):
+            await self._on_answer(session, message.text)
+            return
+        if not await self._deliver(session, message):
+            return
+        # 付いたのを待ってから一覧に入れると、その間に届いたターンの終わりで外し損ねる
+        adding = asyncio.create_task(
+            self._slack.add_reaction(session.channel, message.ts)
+        )
+        session.reactions.append(Reaction(message.ts, adding))
+        await adding
+
+    async def _deliver(self, session: Session, message: Message) -> bool:
         text = message.text
-        if text.startswith("answer "):
-            await self._on_answer(session, text)
-        elif session.codex is not None:
+        if session.codex is not None:
             if message.files:
                 await self._slack.post(session.channel, CLAUDE_ONLY)
-            if text:
-                await session.codex.start_turn(text)
-        else:
-            images = await self._save_images(session, message.files)
-            if text or images:
-                line = {"type": "message", "text": text, "images": images}
-                await send_line(session.writer, line)
+            return bool(text) and await session.codex.start_turn(text)
+        images = await self._save_images(session, message.files)
+        if not (text or images):
+            return False
+        line = {"type": "message", "text": text, "images": images}
+        await send_line(session.writer, line)
+        return True
+
+    async def _end_turn(self, session: Session) -> None:
+        reactions = _take_reactions(session)
+        await self._remove_reactions(session.channel, reactions)
+
+    async def _remove_reactions(self, channel: str, reactions: list[Reaction]) -> None:
+        for reaction in reactions:
+            if await reaction.adding:
+                await self._slack.remove_reaction(channel, reaction.ts)
 
     async def _save_images(self, session: Session, files: tuple) -> list[str]:
         saved = []
@@ -530,6 +565,11 @@ class Bridge:
             if pending.reply is not None:
                 pending.reply.cancel()
             await self._slack.update(pending.channel, pending.message_ts, text)
+
+
+def _take_reactions(session: Session) -> list[Reaction]:
+    reactions, session.reactions = session.reactions, []
+    return reactions
 
 
 def _context_note(used) -> str | None:
