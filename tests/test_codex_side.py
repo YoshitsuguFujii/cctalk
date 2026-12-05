@@ -848,7 +848,7 @@ def test_リアクションを付ける要求がSlackから返る前にターン
     scene, expected = asyncio.run(scenario())
 
     assert scene.web.added_reactions == [expected]
-    assert scene.web.removed_reactions == [expected]
+    assert scene.web.reactions == []
 
 
 def test_TUIでスレッドが切り替わったら指示の投稿のリアクションを外す(socket_path):

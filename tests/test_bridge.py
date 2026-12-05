@@ -1168,7 +1168,7 @@ def test_リアクションを付ける要求がSlackから返る前にStopが�
     web, expected = asyncio.run(scenario())
 
     assert web.added_reactions == [expected]
-    assert web.removed_reactions == [expected]
+    assert web.reactions == []
 
 
 def test_応答を投稿している間に届いた次の指示のリアクションはその応答では外さない(

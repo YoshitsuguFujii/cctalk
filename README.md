@@ -171,7 +171,7 @@ Claude Code and Codex differ slightly in what they support.
 - The final text of each turn is posted with its headings and tables intact. Intermediate progress is not posted
 - **Working indicator**: when an instruction is received, an `:eyes:` reaction is added to your post. It is removed when the response arrives. `answer` replies do not get one
   - If you interrupt Claude Code in the terminal, the reaction stays until the next response arrives
-  - For an instruction sent while a task is running, the reaction is removed when the running task's response arrives
+  - For an instruction sent while a task is running, the reaction is removed when the running task's response arrives. With Codex, this can also happen to an instruction sent while a response is being posted
   - The Slack app needs the `reactions:write` scope. Without it, instructions are still delivered and only the reaction is missing. If you installed the app before, [add the scope and reinstall the app](#slack-app-permissions)
 - **Context usage**: once usage reaches 40%, every response ends with a note such as `コンテキスト 53% 使用中` ("context 53% in use"). Use it to decide when to run `/compact`. The number is the one Claude Code shows in the status line, rounded down. No note is added before the first response arrives
 - **Automatic compaction notice**: when Claude Code starts an automatic compaction, cctalk posts `自動要約（compact）が始まります` ("automatic compaction is starting"). A manual `/compact` is not posted
