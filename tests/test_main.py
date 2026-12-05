@@ -1,3 +1,6 @@
+import re
+import unicodedata
+
 import pytest
 
 from cctalk.__main__ import main
@@ -32,7 +35,22 @@ def test_使い方には利用者が打つコマンドを1行ずつ示しcctalk�
         assert f"cctalk {internal}" not in message
 
 
-@pytest.mark.parametrize("flag", ["-h", "--help", "help"])
+def test_使い方の説明は全角文字を含むコマンドの行でも端末上の同じ桁から始まる():
+    message = run("xyz")
+
+    usage_lines = message.splitlines()[2:]
+    description_columns = {
+        terminal_width(line[: line.rindex(re.split(r" {2,}", line.strip())[1])])
+        for line in usage_lines
+    }
+    assert len(description_columns) == 1
+
+
+def terminal_width(text):
+    return sum(2 if unicodedata.east_asian_width(char) in "WF" else 1 for char in text)
+
+
+@pytest.mark.parametrize("flag",["-h", "--help", "help"])
 def test_helpを付けると使い方を標準出力に出して正常終了する(flag, capsys):
     code = run(flag)
 
