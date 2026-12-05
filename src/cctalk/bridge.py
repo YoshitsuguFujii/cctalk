@@ -399,11 +399,13 @@ class Bridge:
         session = self._sessions.get(request.get("id"))
         if session is None:
             return
+        # 投稿のあとで取り出すと、投稿している間に届いた次の指示の目印まで外す
+        reactions = _take_reaction_requests(session)
         await self._expire_session(session.id)
         if request.get("text"):
             note = _context_note(request.get("context"))
             await self._slack.post_final(session.channel, request["text"], note)
-        await self._end_turn(session)
+        await self._remove_reactions(session.channel, reactions)
 
     async def _on_compact(self, request: dict, reader, writer) -> None:
         session = self._sessions.get(request.get("id"))
@@ -437,10 +439,13 @@ class Bridge:
         return True
 
     async def _end_turn(self, session: Session) -> None:
-        requests, session.reaction_requests = session.reaction_requests, []
+        reactions = _take_reaction_requests(session)
+        await self._remove_reactions(session.channel, reactions)
+
+    async def _remove_reactions(self, channel: str, requests: list) -> None:
         for ts, adding in requests:
             if await adding:
-                await self._slack.remove_reaction(session.channel, ts)
+                await self._slack.remove_reaction(channel, ts)
 
     async def _save_images(self, session: Session, files: tuple) -> list[str]:
         saved = []
@@ -554,6 +559,11 @@ class Bridge:
             if pending.reply is not None:
                 pending.reply.cancel()
             await self._slack.update(pending.channel, pending.message_ts, text)
+
+
+def _take_reaction_requests(session: Session) -> list:
+    requests, session.reaction_requests = session.reaction_requests, []
+    return requests
 
 
 def _context_note(used) -> str | None:

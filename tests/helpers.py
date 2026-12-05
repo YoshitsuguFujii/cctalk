@@ -61,6 +61,7 @@ class FakeWeb:
     def chat_postMessage(self, **kwargs):
         ts = f"{len(self.posts) + 1}.000"
         self.posts.append({**kwargs, "ts": ts})
+        self._wait_if("chat_postMessage")
         return {"ts": ts}
 
     def chat_update(self, **kwargs):
@@ -75,6 +76,9 @@ class FakeWeb:
 
     def reactions_remove(self, **kwargs):
         self._fail_if("reactions_remove")
+        # 本物の Slack は、付いていないリアクションを外す要求を断る
+        if not self._has_reaction(kwargs):
+            raise RuntimeError("no_reaction")
         self.removed_reactions.append(kwargs)
         return {"ok": True}
 
@@ -96,6 +100,10 @@ class FakeWeb:
         # 期限が無いと、解放し忘れたテストがスレッドを残して終わらなくなる
         if method in self.held:
             self._released.wait(timeout=2)
+
+    def _has_reaction(self, reaction: dict) -> bool:
+        added = self.added_reactions.count(reaction)
+        return added > self.removed_reactions.count(reaction)
 
     def _fail_if(self, method: str) -> None:
         if method in self.failing:

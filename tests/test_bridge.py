@@ -1171,6 +1171,33 @@ def test_リアクションを付ける要求がSlackから返る前にStopが�
     assert web.removed_reactions == [expected]
 
 
+def test_応答を投稿している間に届いた次の指示のリアクションはその応答では外さない(
+    socket_path,
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web) as bridge:
+            session, room = await connect_claude(web, socket_path)
+            first, second = (message(text, room) for text in ("一", "二"))
+            await bridge.handle_slack(first)
+            web.held.add("chat_postMessage")
+            await stop(
+                session.id, {"last_assistant_message": "直しました"}, socket_path
+            )
+            await eventually(lambda: web.session_posts(room))
+            await bridge.handle_slack(second)
+            web.release()
+            await eventually(lambda: web.removed_reactions)
+            await asyncio.sleep(0.1)
+            await session.stop()
+        return web, eyes(room, first), eyes(room, second)
+
+    web, first_eyes, second_eyes = asyncio.run(scenario())
+
+    assert web.added_reactions == [first_eyes, second_eyes]
+    assert web.removed_reactions == [first_eyes]
+
+
 def test_文章の無い画像だけの投稿も画像を届けたらリアクションを付ける(
     socket_path, monkeypatch
 ):
