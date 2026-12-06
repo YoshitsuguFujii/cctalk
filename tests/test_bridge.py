@@ -957,6 +957,25 @@ def test_ブリッジを起動し直してもClaude_Codeのコマンドで付け
     assert re.fullmatch(r"釣り-[0-9a-f]{4}", name)
 
 
+def test_ブリッジを起動し直しても端末のcctalk_renameで付けたチャンネル名で作り直す(
+    socket_path,
+):
+    async def scenario():
+        first, second = FakeWeb(), FakeWeb()
+        async with running_bridge(socket_path, first):
+            session, _ = await connect_claude(first, socket_path)
+            config.run_dir(session.id).mkdir(parents=True)
+            config.save_channel_name(session.id, "釣り")
+        async with running_bridge(socket_path, second):
+            await eventually(lambda: second.created)
+            await session.stop()
+        return second.created[0]["name"]
+
+    name = asyncio.run(scenario())
+
+    assert re.fullmatch(r"釣り-[0-9a-f]{4}", name)
+
+
 def context_note(post: dict) -> str | None:
     notes = [b["elements"][0]["text"] for b in post["blocks"] if b["type"] == "context"]
     return notes[0] if notes else None

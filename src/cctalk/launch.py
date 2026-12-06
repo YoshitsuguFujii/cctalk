@@ -34,7 +34,7 @@ def run_claude(args: list[str]) -> int:
             f"server:{SERVER_NAME}",
             *args,
         ]
-        return _run_foreground(command)
+        return _run_foreground(command, _session_env(session_id))
     finally:
         shutil.rmtree(run_dir)
 
@@ -51,14 +51,16 @@ def run_codex(args: list[str]) -> int:
         signal.signal(number, _exit_on_signal)
     url = f"unix://{socket_path}"
     # 端末の入力を TUI と取り合わないよう、app-server には標準入力を渡さない
+    env = _session_env(session_id)
+    # ! で打ったコマンドは app-server が実行するので、app-server にも渡す
     server = subprocess.Popen(
-        ["codex", "app-server", "--listen", url], stdin=subprocess.DEVNULL
+        ["codex", "app-server", "--listen", url], stdin=subprocess.DEVNULL, env=env
     )
     try:
         if not _wait_for_socket(socket_path, server):
             print("cctalk: codex app-server が起動しませんでした", file=sys.stderr)
             return 1
-        tui = subprocess.Popen(["codex", "--remote", url, *args])
+        tui = subprocess.Popen(["codex", "--remote", url, *args], env=env)
         register = _codex_register(session_id, socket_path)
         threading.Thread(target=_keep_registered, args=(register,), daemon=True).start()
         return tui.wait()
@@ -78,6 +80,10 @@ def _codex_register(session_id: str, socket_path: Path) -> dict:
     }
 
 
+def _session_env(session_id: str) -> dict:
+    return {**os.environ, config.SESSION_ENV: session_id}
+
+
 def _exit_on_signal(number: int, frame) -> None:
     raise SystemExit(128 + number)
 
@@ -95,7 +101,10 @@ def _keep_registered(register: dict) -> None:
     while True:
         with contextlib.suppress(OSError), socket.socket(socket.AF_UNIX) as bridge:
             bridge.connect(str(config.bridge_socket()))
-            bridge.sendall(encode_line(register))
+            name = config.saved_channel_name(register["id"])
+            bridge.sendall(
+                encode_line({**register, "name": name} if name else register)
+            )
             while bridge.recv(4096):
                 pass
         time.sleep(RECONNECT_SECONDS)
@@ -175,8 +184,8 @@ def _user_status_line() -> dict | None:
     return None
 
 
-def _run_foreground(command: list[str]) -> int:
-    child = subprocess.Popen(command)
+def _run_foreground(command: list[str], env: dict) -> int:
+    child = subprocess.Popen(command, env=env)
     # Ctrl-C で親だけが先に終わり、動いている子の設定ファイルを消してしまわないよう、待つ間は無視する
     previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
     try:

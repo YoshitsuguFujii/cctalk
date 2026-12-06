@@ -29,7 +29,7 @@ def test_近いコマンドが無いときは候補を示さず使い方だけ�
 def test_使い方には利用者が打つコマンドを1行ずつ示しcctalk自身が呼ぶコマンドは示さない():
     message = run("xyz")
 
-    for command in ("init", "bridge", "claude", "codex"):
+    for command in ("init", "bridge", "claude", "codex", "rename"):
         assert any(line.strip().startswith(f"cctalk {command}") for line in message.splitlines())
     for internal in ("channel", "hook", "statusline"):
         assert f"cctalk {internal}" not in message

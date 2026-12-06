@@ -17,6 +17,7 @@ from cctalk.__main__ import main
 
 FAKE_CLAUDE = """#!/bin/sh
 printf '%s\\n' "$@" > "$RECORD/argv"
+printf '%s' "$CCTALK_SESSION" > "$RECORD/session_env"
 cp "$2" "$RECORD/mcp.json"
 cp "$4" "$RECORD/settings.json"
 [ -d "$(dirname "$4")/inbox" ] && touch "$RECORD/inbox_exists"
@@ -61,6 +62,15 @@ def test_cctalk_claudeはセッション専用の設定ファイルとchannelを
     ]
     assert argv[1].endswith(f"/.cctalk/run/{session_id}/mcp.json")
     assert argv[3].endswith(f"/.cctalk/run/{session_id}/settings.json")
+
+
+def test_cctalk_claudeはセッションの中のコマンドが読めるようセッションのIDを環境変数で渡す(
+    record,
+):
+    launch()
+
+    session_id = (record / "argv").read_text().splitlines()[1].split("/")[-2]
+    assert (record / "session_env").read_text() == session_id
 
 
 def test_mcp_jsonにはそのセッションのchannelだけを登録する(record):
@@ -283,6 +293,7 @@ args = sys.argv[1:]
 if args[0] == "app-server":
     path = args[2].removeprefix("unix://")
     (record / "server-argv").write_text("\\n".join(args))
+    (record / "server-session").write_text(os.environ.get("CCTALK_SESSION", ""))
 
     def stop(number, frame):
         os.unlink(path)
@@ -299,6 +310,7 @@ if args[0] == "app-server":
 else:
     path = args[1].removeprefix("unix://")
     (record / "socket-ready").write_text(str(os.path.exists(path)))
+    (record / "tui-session").write_text(os.environ.get("CCTALK_SESSION", ""))
     (record / "tui-argv").write_text("\\n".join(args))
     while not (record / "quit").exists():
         time.sleep(0.05)
@@ -388,6 +400,24 @@ def test_cctalk_codexは作業ディレクトリとapp_serverのソケットを�
         "cwd": str(codex_run.work.resolve()),
         "socket": str(home / ".cctalk" / "codex" / f"{register['id']}.sock"),
     }
+
+
+def test_cctalk_codexはセッションのIDをapp_serverとTUIの両方に環境変数で渡す(codex_run):
+    _, register = codex_run.accept_register()
+
+    assert codex_run.recorded("tui-session") == register["id"]
+    assert codex_run.recorded("server-session") == register["id"]
+
+
+def test_cctalk_renameで付けた名前はつなぎ直したときの登録に添える(codex_run):
+    first, register = codex_run.accept_register()
+    config.save_channel_name(register["id"], "釣り")
+
+    first.close()
+    _, again = codex_run.accept_register()
+
+    assert "name" not in register
+    assert again == {**register, "name": "釣り"}
 
 
 def test_ブリッジとの接続が切れるとつなぎ直して登録し直す(codex_run):

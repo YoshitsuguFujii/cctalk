@@ -217,6 +217,7 @@ class Bridge:
                 "stop": self._on_stop,
                 "compact": self._on_compact,
                 "prompt": self._on_prompt,
+                "rename": self._on_rename,
             }
             if first.get("type") in handler:
                 await handler[first["type"]](first, reader, writer)
@@ -279,6 +280,11 @@ class Bridge:
                 await self._on_permission_request(session, message)
             elif message.get("type") == "rename":
                 await self._rename(session, str(message.get("name") or ""))
+
+    async def _on_rename(self, request: dict, reader, writer) -> None:
+        session = self._sessions.get(request.get("id"))
+        if session is not None:
+            await self._rename(session, str(request.get("name") or ""))
 
     async def _rename(self, session: Session, wanted: str) -> None:
         name = renamed_channel(wanted)

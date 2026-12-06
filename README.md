@@ -117,7 +117,7 @@ cctalk claude --resume <session id>
 cctalk claude --continue
 ```
 
-- A resumed session gets a new channel. The earlier conversation is not posted to Slack, and a name set with `/mcp__cctalk__rename` has to be set again
+- A resumed session gets a new channel. The earlier conversation is not posted to Slack, and a channel name you set has to be set again
 - When a session ends, cctalk posts `終了しました` ("ended") to its channel and archives it. After that it cannot be controlled from Slack
 - Sessions started the usual way with `claude` / `codex` are not visible from Slack
 
@@ -145,7 +145,7 @@ Starting a session creates a private channel named like `claude-<directory name>
 | Read instructions typed on the Mac | When enabled in the config, input typed in the Claude Code terminal is posted to the channel as `端末からの入力` ("input from the terminal"). Codex is not covered |
 | Answer a question | Press an option button. For free text and multi-select, write `answer <number> <answer>` |
 | Allow or deny execution | Press a button on the approval message |
-| Rename the channel | Type `/mcp__cctalk__rename <name>` in the Claude Code conversation |
+| Rename the channel | Type `!cctalk rename <name>` in the session's terminal. In Claude Code, `/mcp__cctalk__rename <name>` also works |
 
 The bridge accepts only posts and button presses from the configured workspace and user, in the channel of a running session. Everything else is silently dropped.
 
@@ -156,7 +156,6 @@ Claude Code and Codex differ slightly in what they support.
 | Text instructions, responses, questions, approvals | Yes | Yes |
 | Context usage and the automatic compaction notice | Shown | Not shown |
 | Reading input typed in the terminal from Slack | Yes (when enabled in the config) | No |
-| Renaming the channel from the conversation | Yes | No (rename it by hand in Slack; it keeps working) |
 
 ### Sending instructions
 
@@ -207,14 +206,20 @@ What is displayed can look different from the real command.
 
 ### Channel names and notifications
 
-You can rename the channel from the Claude Code conversation (it shows up in the suggestions once you type `/cctalk`).
+You can rename the channel from the session's terminal. In both Claude Code and Codex, type the following in the input box. The leading `!` runs a command without asking the agent.
+
+```
+!cctalk rename fishing-app
+```
+
+In Claude Code, the conversation command works too (it shows up in the suggestions once you type `/cctalk`).
 
 ```
 /mcp__cctalk__rename fishing-app
 ```
 
 - The channel becomes `fishing-app-<4 hex characters>`. The suffix keeps the name from colliding with archived channels
-- The name cannot contain spaces (anything after a space is ignored). Uppercase letters are lowercased and symbols become `-`
+- Uppercase letters are lowercased and symbols become `-`. A space becomes `-` with `cctalk rename`; with `/mcp__cctalk__rename`, anything after a space is ignored
 - The name survives a bridge restart. If the session itself restarts (including `--resume`), set it again
 - Claude Code replies with a short message (the command's result enters the conversation). That reply is posted to Slack too
 
@@ -242,6 +247,7 @@ By default a private channel notifies you only when you are mentioned. cctalk pu
 | Hook (when a prompt is submitted; only with `post_terminal_input = true`) | Posting input typed in the terminal |
 | A status line wrapper | Receiving context usage |
 | Read permission for the inbox folder only | Reading images that arrived from Slack without asking |
+| The `CCTALK_SESSION` environment variable | Letting `cctalk rename`, typed inside the session, know which session's channel to rename |
 
 - **Status line wrapper**: Claude Code passes context usage (`context_window.used_percentage`) only to the status line command. cctalk replaces the session's status line with its own command, which records the value, then passes the same input to your original command and prints its output as is
   - Your original status line is looked up in the project's `.claude/settings.local.json`, then `.claude/settings.json`, then `~/.claude/settings.json` (under `CLAUDE_CONFIG_DIR` if set). A project's status line runs only after you accept the workspace trust dialog, as usual

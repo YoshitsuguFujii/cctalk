@@ -1,3 +1,4 @@
+import contextlib
 import os
 import re
 import stat
@@ -8,6 +9,8 @@ from pathlib import Path
 KEYS = ("slack_bot_token", "slack_app_token", "team_id", "user_id")
 POST_TERMINAL_INPUT = "post_terminal_input"
 SESSION_ID = re.compile(r"[0-9a-f]{8}")
+# セッションの中で打った cctalk のコマンドが、どのセッションのものかを知るために渡す
+SESSION_ENV = "CCTALK_SESSION"
 # 使用率は自動要約の位置に対する割合なので、100 を超えることがある
 CONTEXT_PERCENTS = range(1000)
 
@@ -46,6 +49,23 @@ def inbox_dir(session_id: str) -> Path:
 
 def context_file(session_id: str) -> Path:
     return run_dir(session_id) / "context"
+
+
+def channel_name_file(session_id: str) -> Path:
+    return run_dir(session_id) / "channel_name"
+
+
+def saved_channel_name(session_id: str) -> str | None:
+    try:
+        return channel_name_file(session_id).read_text() or None
+    except OSError:
+        return None
+
+
+def save_channel_name(session_id: str, name: str) -> None:
+    # 控えられなくても名前は変わっている。ブリッジを起動し直したときに元の名前へ戻るだけ
+    with contextlib.suppress(OSError):
+        channel_name_file(session_id).write_text(name)
 
 
 def codex_socket(session_id: str) -> Path:

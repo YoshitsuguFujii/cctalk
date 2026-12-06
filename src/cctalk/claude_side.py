@@ -143,6 +143,7 @@ class Channel:
             self._to_bridge({"type": "rename", "name": name})
             # ブリッジを起動し直すとチャンネルは作り直されるので、登録し直すときにも同じ名前を頼む
             self._register["name"] = name
+            config.save_channel_name(self._register["id"], name)
             report = (
                 f"Slack のチャンネル名を「{name}」に変えるよう、cctalk のブリッジに頼みました。"
                 "結果は Slack のチャンネルに出ます。"
@@ -168,7 +169,7 @@ class Channel:
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
         try:
-            await send_line(writer, self._register)
+            await send_line(writer, self._named_register())
             self._bridge = writer
             async for line in reader:
                 self._from_bridge(json.loads(line))
@@ -177,6 +178,11 @@ class Channel:
         finally:
             self._bridge = None
             writer.close()
+
+    def _named_register(self) -> dict:
+        """端末から cctalk rename で付けた名前は、このプロセスを通らないので、控えから読む。"""
+        saved = config.saved_channel_name(self._register["id"])
+        return {**self._register, "name": saved} if saved else self._register
 
     def _from_bridge(self, message: dict) -> None:
         if message.get("type") == "message":
