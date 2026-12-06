@@ -156,6 +156,7 @@ Claude Code and Codex differ slightly in what they support.
 | Text instructions, responses, questions, approvals | Yes | Yes |
 | Sending images | Yes | No |
 | Context usage and the automatic compaction notice | Shown | Not shown |
+| Reading input typed in the terminal from Slack | Yes (when enabled in the config) | No |
 | Renaming the channel from the conversation | Yes | No (rename it by hand in Slack; it keeps working) |
 
 ### Sending instructions
@@ -265,7 +266,7 @@ By default a private channel notifies you only when you are mentioned. cctalk pu
 For the sessions you enable, cctalk sends:
 
 - The final text of each turn. If the agent quotes file contents or secrets in its response, they are sent as part of that text
-- Only with `post_terminal_input = true`: input typed in the Claude Code terminal. Pasted text is sent in its expanded form. Slash commands and input starting with `!` are sent as typed. For long input, the first 15,000 characters are sent and only the length of the rest is reported
+- Only with `post_terminal_input = true`: input typed in the Claude Code terminal. Pasted text is sent in its expanded form. Slash commands and input starting with `!` are not filtered out: whatever Claude Code passes to its prompt hook is sent as typed. For long input, the first 15,000 characters are sent and only the length of the rest is reported
 - Questions and their options
 - Approval contents: commands and file-change diffs. Codex approvals also include the full working directory path, which contains your macOS user name
 - The name of the working directory (in the channel name and the first post)
