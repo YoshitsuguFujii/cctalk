@@ -65,8 +65,7 @@ def load_config(path: Path) -> Config:
         raise ConfigError(
             f"設定ファイルの権限を 0600 にしてください（いまは {mode:04o}）: {path}"
         )
-    with path.open("rb") as f:
-        data = tomllib.load(f)
+    data = _read(path)
     missing = [key for key in KEYS if not data.get(key)]
     if missing:
         raise ConfigError(f"設定ファイルにキーが足りません: {', '.join(missing)}")
@@ -75,19 +74,23 @@ def load_config(path: Path) -> Config:
 
 def posts_terminal_input(path: Path) -> bool:
     try:
-        with path.open("rb") as f:
-            value = tomllib.load(f).get(POST_TERMINAL_INPUT, False)
+        value = _read(path).get(POST_TERMINAL_INPUT, False)
     except OSError:
         # 設定ファイルが無いときの案内は、ブリッジが起動時に出す
         return False
-    except ValueError as error:
-        # ブリッジを動かしたまま書き換えた設定は、ブリッジが読み直さないので、ここで知らせる
-        raise ConfigError(f"設定ファイルを読めません（{error}）: {path}") from error
     if not isinstance(value, bool):
         raise ConfigError(
             f"設定ファイルの {POST_TERMINAL_INPUT} は、引用符を付けずに true か false で書いてください"
         )
     return value
+
+
+def _read(path: Path) -> dict:
+    with path.open("rb") as f:
+        try:
+            return tomllib.load(f)
+        except ValueError as error:
+            raise ConfigError(f"設定ファイルを読めません（{error}）: {path}") from error
 
 
 def write_config(path: Path, values: dict[str, str], post_terminal_input: bool) -> None:

@@ -50,3 +50,15 @@ def test_権限が0600でない設定ファイルは拒否する(tmp_path, mode)
 def test_設定ファイルが無ければ拒否する(tmp_path):
     with pytest.raises(ConfigError, match="ありません"):
         load_config(tmp_path / "config.toml")
+
+
+@pytest.mark.parametrize("written", [b"post_terminal_input = True\n", b"\xff\xfe"])
+def test_TOMLとして読めない設定ファイルは読めないことを示して拒否する(
+    tmp_path, written
+):
+    path = tmp_path / "config.toml"
+    path.write_bytes(written)
+    path.chmod(0o600)
+
+    with pytest.raises(ConfigError, match="設定ファイルを読めません"):
+        load_config(path)
