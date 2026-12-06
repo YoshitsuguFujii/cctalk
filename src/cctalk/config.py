@@ -77,9 +77,14 @@ def posts_terminal_input(path: Path) -> bool:
     # 設定ファイルが無い・読めないときの案内は、ブリッジが起動時に出す
     try:
         with path.open("rb") as f:
-            return tomllib.load(f).get(POST_TERMINAL_INPUT) is True
+            value = tomllib.load(f).get(POST_TERMINAL_INPUT, False)
     except (OSError, ValueError):
         return False
+    if not isinstance(value, bool):
+        raise ConfigError(
+            f"設定ファイルの {POST_TERMINAL_INPUT} は、引用符を付けずに true か false で書いてください"
+        )
+    return value
 
 
 def write_config(path: Path, values: dict[str, str], post_terminal_input: bool) -> None:

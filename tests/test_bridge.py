@@ -1405,9 +1405,37 @@ def test_空白だけの入力は投稿しない(socket_path):
     assert asyncio.run(typed_in_terminal(socket_path, " \n")) == []
 
 
-def test_長い端末の入力は分けて全文を投稿する(socket_path):
+def test_貼ったコードの1行目のインデントは残し前後の空行だけを落とす(socket_path):
+    [post] = asyncio.run(typed_in_terminal(socket_path, "\n    if a:\n        b()\n"))
+
+    assert quoted(post) == "    if a:\n        b()"
+
+
+@pytest.mark.parametrize("typed", ["/compact 短く", "!ls -la"])
+def test_スラッシュコマンドやシェルの入力もhookが呼ばれれば打ったまま投稿する(
+    socket_path, typed
+):
+    [post] = asyncio.run(typed_in_terminal(socket_path, typed))
+
+    assert quoted(post) == typed
+
+
+def test_長い端末の入力は分けて投稿する(socket_path):
     text = "あ" * 3001
 
     first, second = asyncio.run(typed_in_terminal(socket_path, text))
 
     assert (quoted(first), quoted(second)) == ("あ" * 3000, "あ")
+
+
+def test_5通に収まる長さの端末の入力は省略せずに全文を投稿する(socket_path):
+    posts = asyncio.run(typed_in_terminal(socket_path, "あ" * 15000))
+
+    assert [len(quoted(post)) for post in posts] == [3000] * 5
+
+
+def test_5通を超える長さの端末の入力は5通で止め省略した文字数を知らせる(socket_path):
+    *shown, notice = asyncio.run(typed_in_terminal(socket_path, "あ" * 15001))
+
+    assert [len(quoted(post)) for post in shown] == [3000] * 5
+    assert notice["text"] == "端末からの入力が長いので、続きの 1 文字は省略しました"

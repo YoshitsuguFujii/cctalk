@@ -89,7 +89,7 @@ user_id = "U..."
 post_terminal_input = false
 ```
 
-Set `post_terminal_input` to `true` to also post input typed in the Claude Code terminal to Slack. To change it later, edit this line (add it if it is missing) and restart the `cctalk claude` session. The bridge does not need a restart.
+Set `post_terminal_input` to `true` to also post input typed in the Claude Code terminal to Slack. To change it later, edit this line (add it if it is missing) and restart the `cctalk claude` session. The bridge does not need a restart. Write the value without quotes: with `"true"`, `cctalk claude` prints how to write it at startup and does not post.
 
 ## Usage
 
@@ -265,7 +265,7 @@ By default a private channel notifies you only when you are mentioned. cctalk pu
 For the sessions you enable, cctalk sends:
 
 - The final text of each turn. If the agent quotes file contents or secrets in its response, they are sent as part of that text
-- Only with `post_terminal_input = true`: the full text of input typed in the Claude Code terminal. Pasted text is sent in its expanded form
+- Only with `post_terminal_input = true`: input typed in the Claude Code terminal. Pasted text is sent in its expanded form. Slash commands and input starting with `!` are sent as typed. For long input, the first 15,000 characters are sent and only the length of the rest is reported
 - Questions and their options
 - Approval contents: commands and file-change diffs. Codex approvals also include the full working directory path, which contains your macOS user name
 - The name of the working directory (in the channel name and the first post)

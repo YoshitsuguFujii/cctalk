@@ -146,7 +146,6 @@ def test_設定ファイルで端末の入力の投稿を有効にしていれ�
     "written",
     [
         b"post_terminal_input = false\n",
-        b'post_terminal_input = "true"\n',
         "= 壊れた行\n".encode(),
         b"\xff\xfe",
     ],
@@ -160,6 +159,19 @@ def test_設定ファイルで端末の入力の投稿を有効にしていな�
 
     hooks = json.loads((record / "settings.json").read_text())["hooks"]
     assert "UserPromptSubmit" not in hooks
+
+
+@pytest.mark.parametrize("value", ['"true"', "1"])
+def test_端末の入力の投稿の設定が真偽値でなければ入力のhookを足さず書き方を標準エラーに案内する(
+    record, capsys, value
+):
+    config.config_path().write_text(f"post_terminal_input = {value}\n")
+
+    launch()
+
+    hooks = json.loads((record / "settings.json").read_text())["hooks"]
+    assert "UserPromptSubmit" not in hooks
+    assert "引用符を付けずに true か false で" in capsys.readouterr().err
 
 
 def test_画像の受け取り用フォルダを作りそこだけをClaude_Codeが確認なしで読めるようにする(

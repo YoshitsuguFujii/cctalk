@@ -125,7 +125,7 @@ def _write_claude_files(run_dir: Path, session_id: str) -> tuple[Path, Path]:
         "Stop": [{"hooks": [stop]}],
         "PreCompact": [{"matcher": "auto", "hooks": [compact]}],
     }
-    if config.posts_terminal_input(config.config_path()):
+    if _posts_terminal_input():
         prompt = _hook_command("prompt", session_id)
         hooks["UserPromptSubmit"] = [{"hooks": [prompt]}]
     # Slack から届いた画像は作業フォルダの外に置く。読むたびの承認は Slack から答えられないので、そこだけ許可する
@@ -139,6 +139,15 @@ def _write_claude_files(run_dir: Path, session_id: str) -> tuple[Path, Path]:
     mcp_path.write_text(json.dumps(mcp, ensure_ascii=False))
     settings_path.write_text(json.dumps(settings, ensure_ascii=False))
     return mcp_path, settings_path
+
+
+def _posts_terminal_input() -> bool:
+    try:
+        return config.posts_terminal_input(config.config_path())
+    except config.ConfigError as error:
+        # 黙って無効にすると、有効にしたつもりの利用者が、投稿されない理由を知る手段が無い
+        print(f"cctalk: {error}。端末の入力は投稿しません", file=sys.stderr)
+        return False
 
 
 def _status_line(session_id: str) -> dict:

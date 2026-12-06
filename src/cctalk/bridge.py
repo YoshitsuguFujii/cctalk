@@ -49,6 +49,9 @@ NOT_RECEIVED = (
 )
 CLAUDE_ONLY = "添付の画像を受け取れるのは Claude Code のセッションだけです"
 FROM_TERMINAL = "端末からの入力"
+# 長い貼り付けを全文投稿すると、Slack の投稿の頻度の制限に当たり、途中の投稿が黙って欠ける
+TERMINAL_INPUT_POSTS = 5
+OMITTED = "端末からの入力が長いので、続きの {} 文字は省略しました"
 
 
 @dataclass
@@ -425,13 +428,18 @@ class Bridge:
 
     async def _on_prompt(self, request: dict, reader, writer) -> None:
         session = self._sessions.get(request.get("id"))
-        text = (request.get("text") or "").strip()
-        if session is None or not text:
+        text = request.get("text") or ""
+        if session is None or not text.strip():
             return
         # 引用のブロックに入る長さの上限は公開されていないので、section の上限で分ける
-        for piece in chunks(text, SECTION_LIMIT):
+        # 前後の空行だけを落とす。strip() だと、貼ったコードの1行目のインデントまで消える
+        pieces = chunks(text.strip("\n"), SECTION_LIMIT)
+        for piece in pieces[:TERMINAL_INPUT_POSTS]:
             blocks = terminal_input_blocks(FROM_TERMINAL, piece)
             await self._slack.post(session.channel, f"{FROM_TERMINAL}\n{piece}", blocks)
+        omitted = sum(map(len, pieces[TERMINAL_INPUT_POSTS:]))
+        if omitted:
+            await self._slack.post(session.channel, OMITTED.format(omitted))
 
     async def _on_message(self, session: Session, message: Message) -> None:
         if message.text.startswith("answer "):
