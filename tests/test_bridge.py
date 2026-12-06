@@ -1384,9 +1384,10 @@ def test_端末で打った入力は小さな見出しと装飾されない引�
     [
         '<channel source="cctalk">\nテストを流して\n</channel>',
         '<agent-message from="a1b2">\n調べ終わりました\n</agent-message>',
+        "<task-notification>\n<task-id>b1</task-id>\n</task-notification>",
     ],
 )
-def test_Slackから届いた指示やサブエージェントの報告で入力のhookが呼ばれても投稿しない(
+def test_端末で打っていない入力で入力のhookが呼ばれても投稿しない(
     socket_path, hook_prompt
 ):
     assert asyncio.run(typed_in_terminal(socket_path, hook_prompt)) == []

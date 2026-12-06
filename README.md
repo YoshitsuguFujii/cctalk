@@ -221,7 +221,7 @@ You can rename the channel from the Claude Code conversation (it shows up in the
 By default a private channel notifies you only when you are mentioned. cctalk puts a mention of you (`@you`) at the start of posts that need a reply. Push notifications reach your phone only for those posts.
 
 - Mentioned: questions, approvals, the final text of each turn (only the first post when a long text is split), notices such as `端末で対応してください` ("please handle this in the terminal"), and the notice that a Codex session can no longer be controlled
-- Not mentioned: the session title, `終了しました` ("ended"), the automatic compaction notice, and replies to your own posts (such as "no pending question with that number")
+- Not mentioned: the session title, input typed in the terminal, `終了しました` ("ended"), the automatic compaction notice, and replies to your own posts (such as "no pending question with that number")
 
 ### Notes on Codex
 

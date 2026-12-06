@@ -12,7 +12,7 @@ FIELDS = (
     ("team_id", "ワークスペース ID (T...)", r"T[A-Z0-9]+", False),
     ("user_id", "自分のユーザー ID (U...)", r"[UW][A-Z0-9]+", False),
 )
-POST_TERMINAL_INPUT = (
+POST_TERMINAL_INPUT_QUESTION = (
     "Claude Code の端末で打った入力も Slack に投稿しますか？"
     "（投稿するなら y。あとから設定ファイルで変えられます） [y/N]"
 )
@@ -28,7 +28,7 @@ def init_main() -> None:
             key: _ask(label, pattern, getpass.getpass if secret else input)
             for key, label, pattern, secret in FIELDS
         }
-        post_terminal_input = _confirm(POST_TERMINAL_INPUT)
+        post_terminal_input = _confirm(POST_TERMINAL_INPUT_QUESTION)
     except (EOFError, KeyboardInterrupt):
         sys.exit("\ncctalk: 中止しました。設定ファイルは作っていません")
     config.ensure_home()

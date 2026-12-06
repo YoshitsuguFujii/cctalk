@@ -41,7 +41,8 @@ automatically."""
 # Claude Code は、端末で打っていない入力でも入力の hook を呼び、その入力をタグで包んで渡す
 # - channel: Slack から届いた指示
 # - agent-message: サブエージェントの報告
-NOT_TYPED = ("<channel ", "<agent-message ")
+# - task-notification: バックグラウンドの処理の完了
+NOT_TYPED = ("<channel ", "<agent-message ", "<task-notification>")
 # Claude Code では /mcp__cctalk__rename <名前> というスラッシュコマンドになる
 RENAME_PROMPT = {
     "name": "rename",

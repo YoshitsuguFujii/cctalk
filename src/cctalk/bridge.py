@@ -26,6 +26,7 @@ from cctalk.config import (
 )
 from cctalk.slack import (
     IMAGE_SUFFIXES,
+    SECTION_LIMIT,
     Action,
     Message,
     OwnerGate,
@@ -48,8 +49,6 @@ NOT_RECEIVED = (
 )
 CLAUDE_ONLY = "添付の画像を受け取れるのは Claude Code のセッションだけです"
 FROM_TERMINAL = "端末からの入力"
-# 引用のブロックに入る長さの上限は公開されていないので、section の上限に合わせる
-TERMINAL_INPUT_CHUNK = 3000
 
 
 @dataclass
@@ -429,7 +428,8 @@ class Bridge:
         text = (request.get("text") or "").strip()
         if session is None or not text:
             return
-        for piece in chunks(text, TERMINAL_INPUT_CHUNK):
+        # 引用のブロックに入る長さの上限は公開されていないので、section の上限で分ける
+        for piece in chunks(text, SECTION_LIMIT):
             blocks = terminal_input_blocks(FROM_TERMINAL, piece)
             await self._slack.post(session.channel, f"{FROM_TERMINAL}\n{piece}", blocks)
 
