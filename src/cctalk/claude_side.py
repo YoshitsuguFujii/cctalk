@@ -38,6 +38,10 @@ If Claude Code marks a message as having arrived while you were working, follow 
 that notice, and say at the end of your response that the message has to be sent \
 again. There is no reply tool: your final response is posted to the channel \
 automatically."""
+# Claude Code は、端末で打っていない入力でも入力の hook を呼び、その入力をタグで包んで渡す
+# - channel: Slack から届いた指示
+# - agent-message: サブエージェントの報告
+NOT_TYPED = ("<channel ", "<agent-message ")
 # Claude Code では /mcp__cctalk__rename <名前> というスラッシュコマンドになる
 RENAME_PROMPT = {
     "name": "rename",
@@ -294,7 +298,14 @@ async def compact(session_id: str, hook_input: dict, socket_path: Path) -> None:
     await _tell_bridge(socket_path, {"type": "compact", "id": session_id})
 
 
-HOOKS = {"ask": ask, "stop": stop, "compact": compact}
+async def prompt(session_id: str, hook_input: dict, socket_path: Path) -> None:
+    text = hook_input.get("prompt") or ""
+    if text.startswith(NOT_TYPED):
+        return
+    await _tell_bridge(socket_path, {"type": "prompt", "id": session_id, "text": text})
+
+
+HOOKS = {"ask": ask, "stop": stop, "compact": compact, "prompt": prompt}
 
 
 async def _tell_bridge(socket_path: Path, message: dict) -> None:

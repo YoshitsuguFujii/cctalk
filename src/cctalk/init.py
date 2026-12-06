@@ -12,6 +12,11 @@ FIELDS = (
     ("team_id", "ワークスペース ID (T...)", r"T[A-Z0-9]+", False),
     ("user_id", "自分のユーザー ID (U...)", r"[UW][A-Z0-9]+", False),
 )
+POST_TERMINAL_INPUT = (
+    "Claude Code の端末で打った入力も Slack に投稿しますか？"
+    "（投稿するなら y。あとから設定ファイルで変えられます） [y/N]"
+)
+YES, NO = ("y", "yes"), ("", "n", "no")
 
 
 def init_main() -> None:
@@ -23,10 +28,11 @@ def init_main() -> None:
             key: _ask(label, pattern, getpass.getpass if secret else input)
             for key, label, pattern, secret in FIELDS
         }
+        post_terminal_input = _confirm(POST_TERMINAL_INPUT)
     except (EOFError, KeyboardInterrupt):
         sys.exit("\ncctalk: 中止しました。設定ファイルは作っていません")
     config.ensure_home()
-    config.write_config(path, values)
+    config.write_config(path, values, post_terminal_input)
     print(f"cctalk: {path} を作りました。cctalk bridge で起動できます")
 
 
@@ -36,3 +42,11 @@ def _ask(label: str, pattern: str, read: Callable[[str], str]) -> str:
         if re.fullmatch(pattern, value):
             return value
         print("形が合いません。もう一度入力してください")
+
+
+def _confirm(label: str) -> bool:
+    while True:
+        value = input(f"{label}: ").strip().lower()
+        if value in YES + NO:
+            return value in YES
+        print("y か n で答えてください")

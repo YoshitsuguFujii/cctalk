@@ -120,11 +120,14 @@ def _write_claude_files(run_dir: Path, session_id: str) -> tuple[Path, Path]:
     ask = _hook_command("ask", session_id) | {"timeout": ASK_HOOK_TIMEOUT_SECONDS}
     stop = _hook_command("stop", session_id)
     compact = _hook_command("compact", session_id)
+    prompt = _hook_command("prompt", session_id)
     hooks = {
         "PreToolUse": [{"matcher": "AskUserQuestion", "hooks": [ask]}],
         "Stop": [{"hooks": [stop]}],
         "PreCompact": [{"matcher": "auto", "hooks": [compact]}],
     }
+    if config.posts_terminal_input(config.config_path()):
+        hooks["UserPromptSubmit"] = [{"hooks": [prompt]}]
     # Slack から届いた画像は作業フォルダの外に置く。読むたびの承認は Slack から答えられないので、そこだけ許可する
     inbox = f"Read(/{config.inbox_dir(session_id)}/**)"
     settings = {

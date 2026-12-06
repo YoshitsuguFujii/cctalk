@@ -32,9 +32,11 @@ from cctalk.slack import (
     Slack,
     approval_blocks,
     channel_name,
+    chunks,
     decided_blocks,
     question_blocks,
     renamed_channel,
+    terminal_input_blocks,
 )
 
 ANSWER = re.compile(r"answer (\d+) (.+)", re.DOTALL)
@@ -45,6 +47,9 @@ NOT_RECEIVED = (
     "Slack アプリに files:read の権限が要ります"
 )
 CLAUDE_ONLY = "添付の画像を受け取れるのは Claude Code のセッションだけです"
+FROM_TERMINAL = "端末からの入力"
+# 引用のブロックに入る長さの上限は公開されていないので、section の上限に合わせる
+TERMINAL_INPUT_CHUNK = 3000
 
 
 @dataclass
@@ -210,6 +215,7 @@ class Bridge:
                 "question": self._serve_question,
                 "stop": self._on_stop,
                 "compact": self._on_compact,
+                "prompt": self._on_prompt,
             }
             if first.get("type") in handler:
                 await handler[first["type"]](first, reader, writer)
@@ -417,6 +423,15 @@ class Bridge:
         session = self._sessions.get(request.get("id"))
         if session is not None:
             await self._slack.post(session.channel, "自動要約（compact）が始まります")
+
+    async def _on_prompt(self, request: dict, reader, writer) -> None:
+        session = self._sessions.get(request.get("id"))
+        text = (request.get("text") or "").strip()
+        if session is None or not text:
+            return
+        for piece in chunks(text, TERMINAL_INPUT_CHUNK):
+            blocks = terminal_input_blocks(FROM_TERMINAL, piece)
+            await self._slack.post(session.channel, f"{FROM_TERMINAL}\n{piece}", blocks)
 
     async def _on_message(self, session: Session, message: Message) -> None:
         if message.text.startswith("answer "):

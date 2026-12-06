@@ -219,6 +219,38 @@ def test_hook_stopは最終本文をセッションのチャンネルに投稿�
     assert post["text"] == "<@U1> テストが通りました &lt;ok&gt;"
 
 
+def test_hook_promptは端末で打った入力をセッションのチャンネルに投稿させ標準出力には何も書かない(
+    socket_path,
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web):
+            session, channel = await connect_claude(web, socket_path)
+            hook = await asyncio.create_subprocess_exec(
+                *CCTALK,
+                "hook",
+                "prompt",
+                session.id,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+            )
+            written, _ = await hook.communicate(
+                json.dumps({"prompt": "テストを流して"}).encode()
+            )
+            post = await eventually(
+                lambda: next(iter(web.session_posts(channel)), None)
+            )
+            await session.stop()
+        return hook.returncode, written, post
+
+    returncode, written, post = asyncio.run(scenario())
+
+    assert returncode == 0
+    # 標準出力に書いた文字は、Claude Code が指示への追記として Claude に渡す
+    assert written == b""
+    assert post["text"] == "端末からの入力\nテストを流して"
+
+
 def test_hook_compactは自動要約が始まることをセッションのチャンネルに投稿させる(
     socket_path,
 ):

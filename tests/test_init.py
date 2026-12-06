@@ -10,6 +10,7 @@ ANSWERS = {
     "App-Level Token": "xapp-1-A1-def",
     "ワークスペース ID": "T0AB12",
     "自分のユーザー ID": "U0CD34",
+    "Claude Code の端末で打った入力": "",
 }
 
 
@@ -75,3 +76,34 @@ def test_initは入力の途中で打ち切られたら設定ファイルを作�
         init.init_main()
 
     assert not config.config_path().exists()
+
+
+@pytest.mark.parametrize(
+    ("replies", "posts"),
+    [(["y"], True), ([" Yes "], True), (["n"], False), ([""], False)],
+)
+def test_initは端末の入力をSlackに投稿するかを聞きyと答えたときだけ有効にする(
+    home, monkeypatch, replies, posts
+):
+    answers = {**ANSWERS, "Claude Code の端末で打った入力": replies}
+    answer_with(
+        monkeypatch,
+        *((k, v if isinstance(v, list) else [v]) for k, v in answers.items()),
+    )
+
+    init.init_main()
+
+    assert config.posts_terminal_input(config.config_path()) is posts
+
+
+def test_initは端末の入力の投稿にyでもnでもない答えを受け付けず聞き直す(
+    home, monkeypatch, capsys
+):
+    replies = {label: [value] for label, value in ANSWERS.items()}
+    replies["Claude Code の端末で打った入力"] = ["はい", "y"]
+    answer_with(monkeypatch, *replies.items())
+
+    init.init_main()
+
+    assert config.posts_terminal_input(config.config_path()) is True
+    assert capsys.readouterr().out.count("y か n で答えてください") == 1

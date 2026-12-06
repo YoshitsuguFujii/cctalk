@@ -77,16 +77,19 @@ To update, run `uv tool upgrade cctalk`. From a source checkout, use `uv tool in
 cctalk init
 ```
 
-It asks for the two tokens and the two IDs, then writes `~/.cctalk/config.toml` with mode 0600. Token input is not echoed. A value that does not look right (for example, a token without the `xoxb-` prefix) is asked for again. If the file already exists, it stops without overwriting.
+It asks for the two tokens, the two IDs, and whether to also post input typed in the Claude Code terminal to Slack (off by default), then writes `~/.cctalk/config.toml` with mode 0600. Token input is not echoed. A value that does not look right (for example, a token without the `xoxb-` prefix) is asked for again. If the file already exists, it stops without overwriting.
 
-To write the file by hand instead, create `~/.cctalk` (mode 0700) and `~/.cctalk/config.toml` (mode 0600) with these four keys. The bridge refuses to start unless the file mode is 0600.
+To write the file by hand instead, create `~/.cctalk` (mode 0700) and `~/.cctalk/config.toml` (mode 0600) with the following content. The bridge refuses to start unless the file mode is 0600.
 
 ```toml
 slack_bot_token = "xoxb-..."
 slack_app_token = "xapp-..."
 team_id = "T..."
 user_id = "U..."
+post_terminal_input = false
 ```
+
+Set `post_terminal_input` to `true` to also post input typed in the Claude Code terminal to Slack. To change it later, edit this line (add it if it is missing) and restart the `cctalk claude` session. The bridge does not need a restart.
 
 ## Usage
 
@@ -139,6 +142,7 @@ Starting a session creates a private channel named like `claude-<directory name>
 | List sessions | Look at the channel list in Slack (there is one unarchived channel per running session) |
 | Send an instruction | Write in the session's channel (writing inside a thread works the same). You can attach images |
 | Read responses | The final text of each turn is posted to the channel (including responses to instructions typed on the Mac) |
+| Read instructions typed on the Mac | When enabled in the config, input typed in the Claude Code terminal is posted to the channel as `端末からの入力` ("input from the terminal"). Codex is not covered |
 | Answer a question | Press an option button. For free text and multi-select, write `answer <number> <answer>` |
 | Allow or deny execution | Press a button on the approval message |
 | Rename the channel | Type `/mcp__cctalk__rename <name>` in the Claude Code conversation |
@@ -234,6 +238,7 @@ By default a private channel notifies you only when you are mentioned. cctalk pu
 |---|---|
 | A channel (MCP server) | Delivering Slack instructions and relaying approvals. It tells Claude that the messages are your posts. It also provides the rename command |
 | Hooks (before a question, at the end of a response, before automatic compaction) | Posting questions to Slack and returning answers, posting the final text, and announcing compaction |
+| Hook (when a prompt is submitted; only with `post_terminal_input = true`) | Posting input typed in the terminal |
 | A status line wrapper | Receiving context usage |
 | Read permission for the inbox folder only | Reading images that arrived from Slack without asking |
 
@@ -260,6 +265,7 @@ By default a private channel notifies you only when you are mentioned. cctalk pu
 For the sessions you enable, cctalk sends:
 
 - The final text of each turn. If the agent quotes file contents or secrets in its response, they are sent as part of that text
+- Only with `post_terminal_input = true`: the full text of input typed in the Claude Code terminal. Pasted text is sent in its expanded form
 - Questions and their options
 - Approval contents: commands and file-change diffs. Codex approvals also include the full working directory path, which contains your macOS user name
 - The name of the working directory (in the channel name and the first post)

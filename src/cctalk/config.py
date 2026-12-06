@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 KEYS = ("slack_bot_token", "slack_app_token", "team_id", "user_id")
+POST_TERMINAL_INPUT = "post_terminal_input"
 SESSION_ID = re.compile(r"[0-9a-f]{8}")
 # 使用率は自動要約の位置に対する割合なので、100 を超えることがある
 CONTEXT_PERCENTS = range(1000)
@@ -72,8 +73,18 @@ def load_config(path: Path) -> Config:
     return Config(**{key: data[key] for key in KEYS})
 
 
-def write_config(path: Path, values: dict[str, str]) -> None:
+def posts_terminal_input(path: Path) -> bool:
+    # 設定ファイルが無い・読めないときの案内は、ブリッジが起動時に出す
+    try:
+        with path.open("rb") as f:
+            return tomllib.load(f).get(POST_TERMINAL_INPUT) is True
+    except (OSError, ValueError):
+        return False
+
+
+def write_config(path: Path, values: dict[str, str], post_terminal_input: bool) -> None:
     text = "".join(f'{key} = "{values[key]}"\n' for key in KEYS)
+    text += f"{POST_TERMINAL_INPUT} = {str(post_terminal_input).lower()}\n"
     # 作ってから権限を絞ると、その間はほかの利用者にも読める。すでにあるファイルは上書きしない
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descriptor, "w") as f:

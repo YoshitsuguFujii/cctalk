@@ -122,6 +122,46 @@ def test_settings_jsonには質問とStopと自動要約のhookだけを足す(r
     ]
 
 
+def test_設定ファイルで端末の入力の投稿を有効にしていれば入力のhookも足す(record):
+    config.config_path().write_text("post_terminal_input = true\n")
+
+    launch()
+
+    session_id = (record / "argv").read_text().splitlines()[1].split("/")[-2]
+    hooks = json.loads((record / "settings.json").read_text())["hooks"]
+    [prompt_entry] = hooks["UserPromptSubmit"]
+    [prompt] = prompt_entry["hooks"]
+    assert shlex.split(prompt["command"]) == [
+        sys.executable,
+        "-I",
+        "-m",
+        "cctalk",
+        "hook",
+        "prompt",
+        session_id,
+    ]
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        b"post_terminal_input = false\n",
+        b'post_terminal_input = "true"\n',
+        "= 壊れた行\n".encode(),
+        b"\xff\xfe",
+    ],
+)
+def test_設定ファイルで端末の入力の投稿を有効にしていなければ入力のhookを足さない(
+    record, written
+):
+    config.config_path().write_bytes(written)
+
+    launch()
+
+    hooks = json.loads((record / "settings.json").read_text())["hooks"]
+    assert "UserPromptSubmit" not in hooks
+
+
 def test_画像の受け取り用フォルダを作りそこだけをClaude_Codeが確認なしで読めるようにする(
     record,
 ):

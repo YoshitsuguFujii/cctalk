@@ -23,6 +23,7 @@ from cctalk.claude_side import (
     PREVIEW_LIMIT,
     ask,
     encode_line,
+    prompt,
     remember_context,
     stop,
 )
@@ -1336,3 +1337,76 @@ def test_2つのセッションはそれぞれの応答で自分のチャンネ�
     assert web.added_reactions == [first_eyes, second_eyes]
     assert after_first == [first_eyes]
     assert web.removed_reactions == [first_eyes, second_eyes]
+
+
+async def typed_in_terminal(socket_path, hook_prompt: str) -> list[dict]:
+    """入力の hook に hook_prompt が渡されたときの、セッションのチャンネルの投稿。"""
+    web = FakeWeb()
+    async with running_bridge(socket_path, web):
+        session, channel = await connect_claude(web, socket_path)
+        await prompt(session.id, {"prompt": hook_prompt}, socket_path)
+        await asyncio.sleep(0.1)
+        posts = web.session_posts(channel)
+        await session.stop()
+    return posts
+
+
+def quoted(post: dict) -> str:
+    """投稿のうち、引用として見せている文字。"""
+    return "".join(
+        part["text"]
+        for block in post["blocks"]
+        if block["type"] == "rich_text"
+        for quote in block["elements"]
+        for part in quote["elements"]
+    )
+
+
+def test_端末で打った入力は小さな見出しと装飾されない引用でセッションのチャンネルに投稿する(
+    socket_path,
+):
+    [post] = asyncio.run(typed_in_terminal(socket_path, "*a* < b を直して"))
+
+    label = {"type": "mrkdwn", "text": "端末からの入力"}
+    quote = {
+        "type": "rich_text_quote",
+        "elements": [{"type": "text", "text": "*a* < b を直して"}],
+    }
+    assert post["blocks"] == [
+        {"type": "context", "elements": [label]},
+        {"type": "rich_text", "elements": [quote]},
+    ]
+    assert post["text"] == "端末からの入力\n*a* &lt; b を直して"
+
+
+@pytest.mark.parametrize(
+    "hook_prompt",
+    [
+        '<channel source="cctalk">\nテストを流して\n</channel>',
+        '<agent-message from="a1b2">\n調べ終わりました\n</agent-message>',
+    ],
+)
+def test_Slackから届いた指示やサブエージェントの報告で入力のhookが呼ばれても投稿しない(
+    socket_path, hook_prompt
+):
+    assert asyncio.run(typed_in_terminal(socket_path, hook_prompt)) == []
+
+
+def test_途中にタグを含むだけの端末の入力は投稿する(socket_path):
+    typed = 'これは何？ <channel source="cctalk">'
+
+    [post] = asyncio.run(typed_in_terminal(socket_path, typed))
+
+    assert quoted(post) == typed
+
+
+def test_空白だけの入力は投稿しない(socket_path):
+    assert asyncio.run(typed_in_terminal(socket_path, " \n")) == []
+
+
+def test_長い端末の入力は分けて全文を投稿する(socket_path):
+    text = "あ" * 3001
+
+    first, second = asyncio.run(typed_in_terminal(socket_path, text))
+
+    assert (quoted(first), quoted(second)) == ("あ" * 3000, "あ")

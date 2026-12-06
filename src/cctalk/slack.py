@@ -283,6 +283,12 @@ def decided_blocks(result: str, body: str) -> list[dict]:
     return [_section(escape(result)), *_code_sections(body)]
 
 
+def terminal_input_blocks(label: str, text: str) -> list[dict]:
+    """引用の中の文字は mrkdwn として解釈されないので、打ったとおりに見える。"""
+    quote = {"type": "rich_text_quote", "elements": [{"type": "text", "text": text}]}
+    return [_context(escape(label)), {"type": "rich_text", "elements": [quote]}]
+
+
 def question_blocks(number: int, question: dict, key: str) -> list[dict]:
     options = question.get("options") or []
     lines = [f"Q{number} [{question.get('header', '')}] {question.get('question', '')}"]
