@@ -399,6 +399,19 @@ def test_ブリッジとの接続が切れるとつなぎ直して登録し直�
     assert again == register
 
 
+def test_cctalk_codexは画像の受け取り用フォルダを作りTUIが終わると消す(codex_run, home):
+    _, register = codex_run.accept_register()
+    codex_run.recorded("tui-argv")
+    inbox = home / ".cctalk" / "run" / register["id"] / "inbox"
+    existed = inbox.is_dir()
+
+    (codex_run.record / "quit").write_text("")
+    codex_run.process.wait(10)
+
+    assert existed
+    assert not inbox.parent.exists()
+
+
 def test_TUIが終わるとapp_serverを終了させソケットを消しTUIの終了コードで終わる(
     codex_run,
 ):

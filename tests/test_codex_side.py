@@ -18,6 +18,7 @@ from helpers import (
     shown_text,
 )
 
+from cctalk import config, slack
 from cctalk.claude_side import PREVIEW_LIMIT, encode_line
 
 RESTART = f"{MENTION}`cctalk codex` を起動し直してください"
@@ -910,10 +911,79 @@ def test_操作対象のスレッドがなく送れなかった投稿にはリ�
     assert scene.web.added_reactions == []
 
 
-def test_文章の無い画像だけの投稿は指示として送らずリアクションも付けない(socket_path):
+async def post_image(scene, text: str) -> None:
+    """受け取り用フォルダのあるセッションに、画像を添えた投稿を届ける。"""
+    config.inbox_dir("cd34ef56").mkdir(parents=True)
+    await scene.bridge.handle_slack(image_post(text, scene.channel))
+
+
+def test_画像を添えた投稿は画像を受け取り用フォルダに置きlocalImageとして文章と一緒に届ける(
+    socket_path, monkeypatch
+):
+    monkeypatch.setattr(slack, "fetch_image", lambda url, token: b"png!")
+
     async def scenario():
         async with codex_scene(socket_path) as scene:
-            await scene.bridge.handle_slack(image_post("", scene.channel))
+            await post_image(scene, "この画面を直して")
+            [turn] = await eventually(lambda: scene.server.requests("turn/start"))
+            [saved] = config.inbox_dir("cd34ef56").iterdir()
+            content = saved.read_bytes()
+        return turn, saved, content, scene.texts()
+
+    turn, saved, content, texts = asyncio.run(scenario())
+
+    assert (saved.suffix, content) == (".png", b"png!")
+    assert turn["input"] == [
+        {"type": "text", "text": "この画面を直して"},
+        {"type": "localImage", "path": str(saved)},
+    ]
+    assert texts == []
+
+
+def test_文章の無い画像だけの投稿は画像だけを届けリアクションを付ける(
+    socket_path, monkeypatch
+):
+    monkeypatch.setattr(slack, "fetch_image", lambda url, token: b"png!")
+
+    async def scenario():
+        async with codex_scene(socket_path) as scene:
+            await post_image(scene, "")
+            [turn] = await eventually(lambda: scene.server.requests("turn/start"))
+            [saved] = config.inbox_dir("cd34ef56").iterdir()
+            await eventually(lambda: scene.web.added_reactions)
+        return turn, saved
+
+    turn, saved = asyncio.run(scenario())
+
+    assert turn["input"] == [{"type": "localImage", "path": str(saved)}]
+
+
+def test_画像を取りに行けなければチャンネルに知らせて文章だけを届ける(
+    socket_path, monkeypatch
+):
+    monkeypatch.setattr(slack, "fetch_image", lambda url, token: None)
+
+    async def scenario():
+        async with codex_scene(socket_path) as scene:
+            await post_image(scene, "この画面を直して")
+            [turn] = await eventually(lambda: scene.server.requests("turn/start"))
+        return turn, scene.texts()
+
+    turn, texts = asyncio.run(scenario())
+
+    assert turn["input"] == [{"type": "text", "text": "この画面を直して"}]
+    assert ["files:read" in text for text in texts] == [True]
+
+
+def test_文章の無い画像だけの投稿で画像を取りに行けなければ指示として送らずリアクションも付けない(
+    socket_path, monkeypatch
+):
+    monkeypatch.setattr(slack, "fetch_image", lambda url, token: None)
+
+    async def scenario():
+        async with codex_scene(socket_path) as scene:
+            await post_image(scene, "")
+            await eventually(scene.texts)
         return scene
 
     scene = asyncio.run(scenario())

@@ -42,8 +42,11 @@ def run_claude(args: list[str]) -> int:
 def run_codex(args: list[str]) -> int:
     session_id = secrets.token_hex(4)
     socket_path = config.codex_socket(session_id)
+    run_dir = config.run_dir(session_id)
     config.ensure_home()
     socket_path.parent.mkdir(mode=0o700, exist_ok=True)
+    run_dir.mkdir(mode=0o700, parents=True)
+    config.inbox_dir(session_id).mkdir(mode=0o700)
     for number in STOP_SIGNALS:
         signal.signal(number, _exit_on_signal)
     url = f"unix://{socket_path}"
@@ -62,6 +65,7 @@ def run_codex(args: list[str]) -> int:
     finally:
         _stop_server(server)
         socket_path.unlink(missing_ok=True)
+        shutil.rmtree(run_dir)
 
 
 def _codex_register(session_id: str, socket_path: Path) -> dict:

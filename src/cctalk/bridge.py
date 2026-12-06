@@ -47,7 +47,6 @@ NOT_RECEIVED = (
     "受け取れなかった添付があります。受け取れるのは 10MB までの画像（PNG・JPEG・GIF・WebP）で、"
     "Slack アプリに files:read の権限が要ります"
 )
-CLAUDE_ONLY = "添付の画像を受け取れるのは Claude Code のセッションだけです"
 FROM_TERMINAL = "端末からの入力"
 # 長い貼り付けを全文投稿すると、Slack の投稿の頻度の制限に当たり、途中の投稿が黙って欠ける
 TERMINAL_INPUT_POSTS = 5
@@ -456,13 +455,11 @@ class Bridge:
 
     async def _deliver(self, session: Session, message: Message) -> bool:
         text = message.text
-        if session.codex is not None:
-            if message.files:
-                await self._slack.post(session.channel, CLAUDE_ONLY)
-            return bool(text) and await session.codex.start_turn(text)
         images = await self._save_images(session, message.files)
         if not (text or images):
             return False
+        if session.codex is not None:
+            return await session.codex.start_turn(text, images)
         line = {"type": "message", "text": text, "images": images}
         await send_line(session.writer, line)
         return True

@@ -154,7 +154,6 @@ Claude Code and Codex differ slightly in what they support.
 | | Claude Code | Codex |
 |---|---|---|
 | Text instructions, responses, questions, approvals | Yes | Yes |
-| Sending images | Yes | No |
 | Context usage and the automatic compaction notice | Shown | Not shown |
 | Reading input typed in the terminal from Slack | Yes (when enabled in the config) | No |
 | Renaming the channel from the conversation | Yes | No (rename it by hand in Slack; it keeps working) |
@@ -166,7 +165,7 @@ Claude Code and Codex differ slightly in what they support.
 - **Images**: post an image and it is delivered along with your text. You can paste a screenshot from your phone and ask "fix this screen"
   - The Slack app needs the `files:read` scope. Without it, only the text is delivered
   - PNG, JPEG, GIF, and WebP up to 10 MB are accepted. Other attachments are not
-  - Text inside an image is input to Claude Code too. Send a screenshot of an untrusted screen with the same care as pasting its text
+  - Text inside an image is input to Claude Code or Codex too. Send a screenshot of an untrusted screen with the same care as pasting its text
 - **Skills and commands**: Slack treats a post starting with `/` as its own command, so writing `/skill-name` never reaches the channel
   - Ask for a skill in plain words, such as "use the keybindings-help skill". Claude Code invokes it by itself
   - Skills set to run only when the user types them (`disable-model-invocation`) and built-in commands (`/clear`, `/compact`, `/model`, and so on) cannot be run from Slack. Type those in the terminal
@@ -228,6 +227,7 @@ By default a private channel notifies you only when you are mentioned. cctalk pu
 
 - Only the one thread open in the TUI can be controlled. If you switch threads in the TUI with `/new` or `/resume`, Slack shows `起動し直してください` ("please restart") and the session can no longer be controlled. Restart `cctalk codex`
 - `cctalk codex` starts an app-server dedicated to the session. It does not touch Codex's shared daemon
+- Images that arrive from Slack are saved to `~/.cctalk/run/<session id>/inbox/` and passed to Codex as local images. The folder is deleted when the session ends
 - If your Codex config routes approvals to automatic review (such as `approvals_reviewer = "guardian_subagent"` in `~/.codex/config.toml`), approvals never reach a human and do not appear in Slack. Start sessions you want to approve from Slack with `cctalk codex -c approvals_reviewer=user`
 - If `cctalk codex` is killed (SIGKILL), the app-server process may be left behind. It cannot be controlled from Slack, but stop it by hand if it bothers you
 

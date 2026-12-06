@@ -133,11 +133,13 @@ class CodexConnection:
             finally:
                 reader.cancel()
 
-    async def start_turn(self, text: str) -> bool:
+    async def start_turn(self, text: str, images: list[str]) -> bool:
         if self._target is None:
             await self._notice(NO_TARGET)
             return False
-        params = {"threadId": self._target, "input": [{"type": "text", "text": text}]}
+        items = [{"type": "text", "text": text}] if text else []
+        items += [{"type": "localImage", "path": path} for path in images]
+        params = {"threadId": self._target, "input": items}
         try:
             await self._call("turn/start", params)
         except CodexError as error:
