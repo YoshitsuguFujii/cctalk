@@ -146,7 +146,8 @@ def _posts_terminal_input() -> bool:
         return config.posts_terminal_input(config.config_path())
     except config.ConfigError as error:
         # 黙って無効にすると、有効にしたつもりの利用者が、投稿されない理由を知る手段が無い
-        print(f"cctalk: {error}。端末の入力は投稿しません", file=sys.stderr)
+        # 文面はパスで終わる。同じ行に続けると、句点までパスに見える
+        print(f"cctalk: {error}\ncctalk: 端末の入力は投稿しません", file=sys.stderr)
         return False
 
 

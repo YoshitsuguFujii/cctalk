@@ -174,7 +174,9 @@ def test_端末の入力の投稿の設定が真偽値でなければ入力のho
 
     hooks = json.loads((record / "settings.json").read_text())["hooks"]
     assert "UserPromptSubmit" not in hooks
-    assert "引用符を付けずに true か false で" in capsys.readouterr().err
+    shown = capsys.readouterr().err
+    assert "引用符を付けずに true か false で" in shown
+    assert str(config.config_path()) in shown
 
 
 def test_画像の受け取り用フォルダを作りそこだけをClaude_Codeが確認なしで読めるようにする(

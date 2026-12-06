@@ -76,11 +76,12 @@ def posts_terminal_input(path: Path) -> bool:
     try:
         value = _read(path).get(POST_TERMINAL_INPUT, False)
     except OSError:
-        # 設定ファイルが無いときの案内は、ブリッジが起動時に出す
+        # 設定ファイルが無い・開けないときの案内は、ブリッジが起動時に出す
         return False
     if not isinstance(value, bool):
         raise ConfigError(
-            f"設定ファイルの {POST_TERMINAL_INPUT} は、引用符を付けずに true か false で書いてください"
+            f"設定ファイルの {POST_TERMINAL_INPUT} は、"
+            f"引用符を付けずに true か false で書いてください: {path}"
         )
     return value
 
