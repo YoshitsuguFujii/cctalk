@@ -142,16 +142,18 @@ def test_設定ファイルで端末の入力の投稿を有効にしていれ�
     ]
 
 
-@pytest.mark.parametrize(
-    "written",
-    [
-        b"post_terminal_input = false\n",
-        "= 壊れた行\n".encode(),
-        b"\xff\xfe",
-    ],
-)
-def test_設定ファイルで端末の入力の投稿を有効にしていなければ入力のhookを足さない(
-    record, written
+def test_設定ファイルで端末の入力の投稿を無効にしていれば入力のhookを足さない(record):
+    config.config_path().write_text("post_terminal_input = false\n")
+
+    launch()
+
+    hooks = json.loads((record / "settings.json").read_text())["hooks"]
+    assert "UserPromptSubmit" not in hooks
+
+
+@pytest.mark.parametrize("written", [b"post_terminal_input = True\n", b"\xff\xfe"])
+def test_設定ファイルをTOMLとして読めなければ入力のhookを足さず読めないことを標準エラーに案内する(
+    record, capsys, written
 ):
     config.config_path().write_bytes(written)
 
@@ -159,6 +161,7 @@ def test_設定ファイルで端末の入力の投稿を有効にしていな�
 
     hooks = json.loads((record / "settings.json").read_text())["hooks"]
     assert "UserPromptSubmit" not in hooks
+    assert "設定ファイルを読めません" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("value", ['"true"', "1"])

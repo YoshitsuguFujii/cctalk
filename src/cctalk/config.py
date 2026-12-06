@@ -74,12 +74,15 @@ def load_config(path: Path) -> Config:
 
 
 def posts_terminal_input(path: Path) -> bool:
-    # 設定ファイルが無い・読めないときの案内は、ブリッジが起動時に出す
     try:
         with path.open("rb") as f:
             value = tomllib.load(f).get(POST_TERMINAL_INPUT, False)
-    except (OSError, ValueError):
+    except OSError:
+        # 設定ファイルが無いときの案内は、ブリッジが起動時に出す
         return False
+    except ValueError as error:
+        # ブリッジを動かしたまま書き換えた設定は、ブリッジが読み直さないので、ここで知らせる
+        raise ConfigError(f"設定ファイルを読めません（{error}）: {path}") from error
     if not isinstance(value, bool):
         raise ConfigError(
             f"設定ファイルの {POST_TERMINAL_INPUT} は、引用符を付けずに true か false で書いてください"
