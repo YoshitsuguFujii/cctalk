@@ -221,7 +221,7 @@ class Slack:
         prefix = f"<@{self._user}> " if mention else ""
         kwargs = {"channel": channel, "text": prefix + escape(text), **NO_PREVIEW}
         if blocks is not None:
-            kwargs["blocks"] = _prefixed(blocks, prefix)
+            kwargs["blocks"] = _prefixed(blocks, prefix) if mention else blocks
         response = await self._call(self._web.chat_postMessage, **kwargs)
         return response["ts"] if response else None
 
