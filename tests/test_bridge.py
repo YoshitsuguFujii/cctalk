@@ -1,5 +1,9 @@
 import asyncio
+import os
 import re
+import signal
+import subprocess
+from dataclasses import replace
 
 import pytest
 from helpers import (
@@ -1458,3 +1462,324 @@ def test_5通を超える長さの端末の入力は5通で止め省略した文
 
     assert [len(quoted(post)) for post in shown] == [3000] * 5
     assert notice["text"] == "端末からの入力が長いので、続きの 1 文字は省略しました"
+
+
+# Mac のスリープを止める
+
+KEEPING_AWAKE = replace(CONFIG, keep_awake_seconds=1800)
+IDLE_SLEEP_PREVENTED_FOR_1800_SECONDS = "-i -t 1800"
+
+
+class FakeCaffeinate:
+    """PATH の先頭に置く caffeinate の偽物。起動されると引数を書き残し、止められるまで待つ。"""
+
+    def __init__(self, directory) -> None:
+        self._script = directory / "caffeinate"
+        self._record = directory / "arguments"
+        self._script.write_text(
+            f"#!/bin/sh\necho \"$*\" >> '{self._record}'\nexec sleep 600\n"
+        )
+        self._script.chmod(0o755)
+
+    def arguments(self) -> list[str]:
+        """起動された順の、起動したときの引数。書き残すのは起動の少しあと。"""
+        return self._record.read_text().splitlines() if self._record.exists() else []
+
+    def running(self) -> list[int]:
+        """テストのプロセスが起動し、まだ止まっていない偽物の pid。起動した直後から数える。"""
+        listing = subprocess.run(
+            ["ps", "-A", "-o", "pid=,ppid=,command="],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        processes = (line.split(None, 2) for line in listing.splitlines())
+        return [
+            int(pid)
+            for pid, parent, command in processes
+            if int(parent) == os.getpid()
+            and (str(self._script) in command or command == "sleep 600")
+        ]
+
+
+@pytest.fixture
+def caffeinate(tmp_path, monkeypatch):
+    fake = FakeCaffeinate(tmp_path)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    yield fake
+    for pid in fake.running():
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+
+
+async def launched(caffeinate, count: int) -> None:
+    """count 回目までの起動の引数が書き残されるのを待つ。
+
+    待たずに次のやりとりをすると、前の偽物は書き残す前に止められることがある。
+    """
+    await eventually(lambda: len(caffeinate.arguments()) == count)
+
+
+def test_スリープを止める秒数を設定していなければ利用者の投稿でもcaffeinateを起動しない(
+    socket_path, caffeinate
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web) as bridge:
+            session, channel = await connect_claude(web, socket_path)
+            await bridge.handle_slack(message("テストを直して", channel))
+            await eventually(lambda: session.notifications(INSTRUCTION))
+            running = caffeinate.running()
+            await session.stop()
+        return running
+
+    assert asyncio.run(scenario()) == []
+
+
+def test_スリープを止める秒数を設定していれば利用者の投稿でアイドルでのスリープをその秒数だけ止めるcaffeinateを起動する(
+    socket_path, caffeinate
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web, KEEPING_AWAKE) as bridge:
+            session, channel = await connect_claude(web, socket_path)
+            await launched(caffeinate, 1)
+            await bridge.handle_slack(message("テストを直して", channel))
+            await launched(caffeinate, 2)
+            arguments = caffeinate.arguments()
+            await session.stop()
+        return arguments
+
+    assert IDLE_SLEEP_PREVENTED_FOR_1800_SECONDS in asyncio.run(scenario())[-1]
+
+
+def test_スリープを止める秒数を設定していれば利用者のボタン操作でアイドルでのスリープをその秒数だけ止めるcaffeinateを起動する(
+    socket_path, caffeinate
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web, KEEPING_AWAKE) as bridge:
+            session, channel = await connect_claude(web, socket_path)
+            await launched(caffeinate, 1)
+            session.request_permission("r1", "Bash", "ls")
+            post = await next_post(web, channel, 0)
+            await launched(caffeinate, 2)
+            await bridge.handle_slack(
+                action(buttons(post)["allow"], "allow", post["ts"], channel)
+            )
+            await launched(caffeinate, 3)
+            arguments = caffeinate.arguments()
+            await session.stop()
+        return arguments
+
+    assert IDLE_SLEEP_PREVENTED_FOR_1800_SECONDS in asyncio.run(scenario())[-1]
+
+
+def test_スリープを止める秒数を設定していればブリッジが最終本文を投稿したときもアイドルでのスリープをその秒数だけ止めるcaffeinateを起動する(
+    socket_path, caffeinate
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web, KEEPING_AWAKE):
+            session, _ = await connect_claude(web, socket_path)
+            await launched(caffeinate, 1)
+            await stop(
+                session.id, {"last_assistant_message": "直しました"}, socket_path
+            )
+            await launched(caffeinate, 2)
+            arguments = caffeinate.arguments()
+            await session.stop()
+        return arguments
+
+    assert IDLE_SLEEP_PREVENTED_FOR_1800_SECONDS in asyncio.run(scenario())[-1]
+
+
+def test_caffeinateにはブリッジのプロセスが終わったら秒数が残っていても終わるよう指定する(
+    socket_path, caffeinate
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web, KEEPING_AWAKE):
+            session, _ = await connect_claude(web, socket_path)
+            await launched(caffeinate, 1)
+            arguments = caffeinate.arguments()[0].split()
+            await session.stop()
+        return arguments
+
+    arguments = asyncio.run(scenario())
+
+    assert arguments[arguments.index("-w") + 1] == str(os.getpid())
+
+
+@pytest.mark.parametrize(
+    "rejected",
+    [
+        lambda channel, post: message("テストを直して", channel, user="U2"),
+        lambda channel, post: message("テストを直して", "C999"),
+        lambda channel, post: action(
+            buttons(post)["allow"], "allow", post["ts"], channel, user="U2"
+        ),
+    ],
+    ids=[
+        "別の利用者の投稿",
+        "セッションのチャンネル以外への投稿",
+        "別の利用者のボタン操作",
+    ],
+)
+def test_ブリッジが受け付けない投稿とボタン操作ではcaffeinateを起動し直さない(
+    socket_path, caffeinate, rejected
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web, KEEPING_AWAKE) as bridge:
+            session, channel = await connect_claude(web, socket_path)
+            await launched(caffeinate, 1)
+            session.request_permission("r1", "Bash", "ls")
+            post = await next_post(web, channel, 0)
+            await launched(caffeinate, 2)
+            before = caffeinate.running()
+            await bridge.handle_slack(rejected(channel, post))
+            after = caffeinate.running()
+            await session.stop()
+        return before, after
+
+    before, after = asyncio.run(scenario())
+
+    assert len(before) == 1
+    assert after == before
+
+
+def test_次のやりとりで起動したcaffeinateが前のcaffeinateに代わり動いているのは常に1つだけである(
+    socket_path, caffeinate
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web, KEEPING_AWAKE) as bridge:
+            session, channel = await connect_claude(web, socket_path)
+            await launched(caffeinate, 1)
+            first = caffeinate.running()
+            await bridge.handle_slack(message("テストを直して", channel))
+            await launched(caffeinate, 2)
+            second = caffeinate.running()
+            await session.stop()
+        return first, second
+
+    first, second = asyncio.run(scenario())
+
+    assert len(first) == len(second) == 1
+    assert first != second
+
+
+def test_ブリッジを止めるとセッションの終わりの投稿のあとでcaffeinateも止める(
+    socket_path, caffeinate
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web, KEEPING_AWAKE):
+            session, _ = await connect_claude(web, socket_path)
+            await launched(caffeinate, 1)
+            before = caffeinate.running()
+        await session.stop()
+        return before, caffeinate.running()
+
+    before, after = asyncio.run(scenario())
+
+    assert len(before) == 1
+    assert after == []
+
+
+def missing(directory) -> None:
+    pass
+
+
+def not_executable(directory) -> None:
+    (directory / "caffeinate").write_text("#!/bin/sh\n")
+    (directory / "caffeinate").chmod(0o644)
+
+
+@pytest.mark.parametrize(
+    "prepare",
+    [missing, not_executable],
+    ids=["caffeinateが無い", "caffeinateに実行の権限が無い"],
+)
+def test_caffeinateを起動できなくても利用者の投稿は指示としてClaudeCodeに届く(
+    socket_path, tmp_path, monkeypatch, prepare
+):
+    prepare(tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web, KEEPING_AWAKE) as bridge:
+            session, channel = await connect_claude(web, socket_path)
+            await bridge.handle_slack(message("テストを直して", channel))
+            await eventually(lambda: session.notifications(INSTRUCTION))
+            await session.stop()
+        return session
+
+    session = asyncio.run(scenario())
+
+    assert session.notifications(INSTRUCTION) == [
+        {"content": "テストを直して", "meta": {}}
+    ]
+
+
+def test_新しいcaffeinateを起動できないときは前のcaffeinateを止めずに利用者の投稿を指示として届ける(
+    socket_path, caffeinate, tmp_path, monkeypatch
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web, KEEPING_AWAKE) as bridge:
+            session, channel = await connect_claude(web, socket_path)
+            await launched(caffeinate, 1)
+            before = caffeinate.running()
+            path = os.environ["PATH"]
+            not_executable(tmp_path)
+            # PATH に残すと、実行できない偽物を飛ばして本物の caffeinate を起動する
+            monkeypatch.setenv("PATH", str(tmp_path))
+            await bridge.handle_slack(message("テストを直して", channel))
+            await eventually(lambda: session.notifications(INSTRUCTION))
+            monkeypatch.setenv("PATH", path)
+            after = caffeinate.running()
+            await session.stop()
+        return session, before, after
+
+    session, before, after = asyncio.run(scenario())
+
+    assert session.notifications(INSTRUCTION) == [
+        {"content": "テストを直して", "meta": {}}
+    ]
+    assert len(before) == 1
+    assert after == before
+
+
+def test_スリープを止める秒数を設定していてcaffeinateが見つからなければ起動時に1度だけ知らせる(
+    socket_path, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web, KEEPING_AWAKE) as bridge:
+            session, channel = await connect_claude(web, socket_path)
+            await bridge.handle_slack(message("テストを直して", channel))
+            await eventually(lambda: session.notifications(INSTRUCTION))
+            await session.stop()
+
+    asyncio.run(scenario())
+
+    assert capsys.readouterr().out.count("caffeinate が見つからない") == 1
+
+
+def test_スリープを止める秒数を設定していなければcaffeinateが見つからなくても起動時に知らせない(
+    socket_path, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    async def scenario():
+        async with running_bridge(socket_path, FakeWeb()):
+            pass
+
+    asyncio.run(scenario())
+
+    assert "caffeinate" not in capsys.readouterr().out

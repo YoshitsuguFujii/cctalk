@@ -1,6 +1,6 @@
 import pytest
 
-from cctalk.config import Config, ConfigError, load_config
+from cctalk.config import KEEP_AWAKE_ENV, Config, ConfigError, load_config
 
 VALID = {
     "slack_bot_token": "xoxb-dummy",
@@ -61,4 +61,57 @@ def test_TOMLとして読めない設定ファイルは読めないことを示�
     path.chmod(0o600)
 
     with pytest.raises(ConfigError, match="設定ファイルを読めません"):
+        load_config(path)
+
+
+@pytest.mark.parametrize(
+    ("written", "seconds"),
+    [("", 0), ("keep_awake_seconds = 0\n", 0), ("keep_awake_seconds = 1800\n", 1800)],
+    ids=["キーが無い", "0と書いた", "1800と書いた"],
+)
+def test_スリープを止める秒数は設定ファイルに書いた整数でキーが無ければ0である(
+    tmp_path, written, seconds
+):
+    path = write_config(tmp_path / "config.toml", VALID)
+    path.write_text(path.read_text() + written)
+
+    assert load_config(path).keep_awake_seconds == seconds
+
+
+@pytest.mark.parametrize(
+    "written",
+    ["true", '"1800"', "-1", "1.5"],
+    ids=["真偽値", "引用符付き", "負の数", "小数"],
+)
+def test_スリープを止める秒数が0以上の整数でなければ書き方と設定ファイルの場所を示して拒否する(
+    tmp_path, written
+):
+    path = write_config(tmp_path / "config.toml", VALID)
+    path.write_text(path.read_text() + f"keep_awake_seconds = {written}\n")
+
+    with pytest.raises(ConfigError, match="引用符を付けずに 0 以上の整数") as error:
+        load_config(path)
+
+    assert str(path) in str(error.value)
+
+
+@pytest.mark.parametrize("written", ["", "keep_awake_seconds = 1800\n"])
+def test_スリープを止める秒数は環境変数があれば設定ファイルより優先する(
+    tmp_path, monkeypatch, written
+):
+    path = write_config(tmp_path / "config.toml", VALID)
+    path.write_text(path.read_text() + written)
+    monkeypatch.setenv(KEEP_AWAKE_ENV, "60")
+
+    assert load_config(path).keep_awake_seconds == 60
+
+
+@pytest.mark.parametrize("value", ["true", "-1", "30m", ""])
+def test_スリープを止める秒数の環境変数が0以上の整数でなければ環境変数の名前と書き方を示して拒否する(
+    tmp_path, monkeypatch, value
+):
+    path = write_config(tmp_path / "config.toml", VALID)
+    monkeypatch.setenv(KEEP_AWAKE_ENV, value)
+
+    with pytest.raises(ConfigError, match=f"{KEEP_AWAKE_ENV} は、0 以上の整数"):
         load_config(path)

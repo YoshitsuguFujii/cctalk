@@ -8,6 +8,8 @@ from pathlib import Path
 
 KEYS = ("slack_bot_token", "slack_app_token", "team_id", "user_id")
 POST_TERMINAL_INPUT = "post_terminal_input"
+KEEP_AWAKE_SECONDS = "keep_awake_seconds"
+KEEP_AWAKE_ENV = "CCTALK_KEEP_AWAKE_SECONDS"
 SESSION_ID = re.compile(r"[0-9a-f]{8}")
 # セッションの中で打った cctalk のコマンドが、どのセッションのものかを知るために渡す
 SESSION_ENV = "CCTALK_SESSION"
@@ -25,6 +27,7 @@ class Config:
     slack_app_token: str = field(repr=False)
     team_id: str
     user_id: str
+    keep_awake_seconds: int = 0
 
 
 def home() -> Path:
@@ -89,7 +92,28 @@ def load_config(path: Path) -> Config:
     missing = [key for key in KEYS if not data.get(key)]
     if missing:
         raise ConfigError(f"設定ファイルにキーが足りません: {', '.join(missing)}")
-    return Config(**{key: data[key] for key in KEYS})
+    return Config(
+        **{key: data[key] for key in KEYS},
+        keep_awake_seconds=_keep_awake_seconds(data, path),
+    )
+
+
+def _keep_awake_seconds(data: dict, path: Path) -> int:
+    if KEEP_AWAKE_ENV in os.environ:
+        text = os.environ[KEEP_AWAKE_ENV]
+        if not re.fullmatch(r"[0-9]+", text):
+            raise ConfigError(
+                f"環境変数 {KEEP_AWAKE_ENV} は、0 以上の整数（秒）で指定してください"
+            )
+        return int(text)
+    value = data.get(KEEP_AWAKE_SECONDS, 0)
+    # TOML の true は Python では int の一種なので、型だけでは 1 と区別できない
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ConfigError(
+            f"設定ファイルの {KEEP_AWAKE_SECONDS} は、"
+            f"引用符を付けずに 0 以上の整数（秒）で書いてください: {path}"
+        )
+    return value
 
 
 def posts_terminal_input(path: Path) -> bool:
@@ -114,9 +138,15 @@ def _read(path: Path) -> dict:
             raise ConfigError(f"設定ファイルを読めません（{error}）: {path}") from error
 
 
-def write_config(path: Path, values: dict[str, str], post_terminal_input: bool) -> None:
+def write_config(
+    path: Path,
+    values: dict[str, str],
+    post_terminal_input: bool,
+    keep_awake_seconds: int,
+) -> None:
     text = "".join(f'{key} = "{values[key]}"\n' for key in KEYS)
     text += f"{POST_TERMINAL_INPUT} = {str(post_terminal_input).lower()}\n"
+    text += f"{KEEP_AWAKE_SECONDS} = {keep_awake_seconds}\n"
     # 作ってから権限を絞ると、その間はほかの利用者にも読める。すでにあるファイルは上書きしない
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descriptor, "w") as f:

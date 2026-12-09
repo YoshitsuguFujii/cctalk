@@ -221,8 +221,8 @@ class ClaudeSession:
 
 
 @asynccontextmanager
-async def running_bridge(socket_path, web: FakeWeb):
-    bridge = Bridge(CONFIG, web, socket_path)
+async def running_bridge(socket_path, web: FakeWeb, config: Config = CONFIG):
+    bridge = Bridge(config, web, socket_path)
     await bridge.start()
     try:
         yield bridge

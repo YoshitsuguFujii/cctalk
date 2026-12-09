@@ -24,6 +24,7 @@ from cctalk.config import (
     inbox_dir,
     load_config,
 )
+from cctalk.keep_awake import KeepAwake
 from cctalk.slack import (
     IMAGE_SUFFIXES,
     SECTION_LIMIT,
@@ -169,7 +170,8 @@ def socket_mode_listener(bridge: "Bridge", loop: asyncio.AbstractEventLoop):
 class Bridge:
     def __init__(self, config: Config, web, socket_path: Path) -> None:
         self._gate = OwnerGate(config)
-        self._slack = Slack(web, config.user_id)
+        self._keep_awake = KeepAwake(config.keep_awake_seconds)
+        self._slack = Slack(web, config.user_id, self._keep_awake.extend)
         self._socket = socket_path
         self._server: asyncio.Server | None = None
         self._sessions: dict[str, Session] = {}
@@ -186,6 +188,8 @@ class Bridge:
             self._on_connection, self._socket, limit=LINE_LIMIT
         )
         os.chmod(self._socket, 0o600)
+        if self._keep_awake.cannot_launch():
+            _report("caffeinate が見つからないので、Mac のスリープを止められません")
 
     async def close(self) -> None:
         if self._server is not None:
@@ -194,11 +198,15 @@ class Bridge:
         for session in sessions:
             session.writer.close()
         await asyncio.gather(*(s.task for s in sessions), return_exceptions=True)
+        # セッションの終わりの投稿でも延ばすので、それが済んでから止める
+        self._keep_awake.close()
 
     async def handle_slack(self, payload: dict) -> None:
         try:
             channels = {s.channel: s for s in self._sessions.values()}
             incoming = self._gate.admit(payload, channels)
+            if incoming is not None:
+                self._keep_awake.extend()
             if isinstance(incoming, Message):
                 await self._on_message(channels[incoming.channel], incoming)
             elif isinstance(incoming, Action):

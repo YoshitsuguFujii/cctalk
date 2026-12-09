@@ -11,6 +11,7 @@ ANSWERS = {
     "ワークスペース ID": "T0AB12",
     "自分のユーザー ID": "U0CD34",
     "Claude Code の端末で打った入力": "",
+    "Slack とやりとりしたあと": "",
 }
 
 
@@ -107,3 +108,29 @@ def test_initは端末の入力の投稿にyでもnでもない答えを受け�
 
     assert config.posts_terminal_input(config.config_path()) is True
     assert capsys.readouterr().out.count("y か n で答えてください") == 1
+
+
+@pytest.mark.parametrize(("replies", "seconds"), [(["1800"], 1800), ([""], 0)])
+def test_initはSlackとやりとりしたあとMacのスリープを止める秒数を聞き空なら0にする(
+    home, monkeypatch, replies, seconds
+):
+    replies_by_label = {label: [value] for label, value in ANSWERS.items()}
+    replies_by_label["Slack とやりとりしたあと"] = replies
+    answer_with(monkeypatch, *replies_by_label.items())
+
+    init.init_main()
+
+    assert load_config(config.config_path()).keep_awake_seconds == seconds
+
+
+def test_initはスリープを止める秒数に0以上の整数でない答えを受け付けず聞き直す(
+    home, monkeypatch, capsys
+):
+    replies = {label: [value] for label, value in ANSWERS.items()}
+    replies["Slack とやりとりしたあと"] = ["30分", "-5", "1800"]
+    answer_with(monkeypatch, *replies.items())
+
+    init.init_main()
+
+    assert load_config(config.config_path()).keep_awake_seconds == 1800
+    assert capsys.readouterr().out.count("形が合いません") == 2

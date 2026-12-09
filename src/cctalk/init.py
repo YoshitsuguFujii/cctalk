@@ -16,6 +16,11 @@ POST_TERMINAL_INPUT_QUESTION = (
     "Claude Code の端末で打った入力も Slack に投稿しますか？"
     "（投稿するなら y。あとから設定ファイルで変えられます） [y/N]"
 )
+KEEP_AWAKE_QUESTION = (
+    "Slack とやりとりしたあと、何秒のあいだ Mac をスリープさせずにおきますか？"
+    "（やりとりのたびに数え直します。空なら 0 で、止めません。"
+    "あとから設定ファイルで変えられます）"
+)
 YES, NO = ("y", "yes"), ("", "n", "no")
 
 
@@ -29,10 +34,11 @@ def init_main() -> None:
             for key, label, pattern, secret in FIELDS
         }
         post_terminal_input = _confirm(POST_TERMINAL_INPUT_QUESTION)
+        keep_awake_seconds = int(_ask(KEEP_AWAKE_QUESTION, r"[0-9]*", input) or 0)
     except (EOFError, KeyboardInterrupt):
         sys.exit("\ncctalk: 中止しました。設定ファイルは作っていません")
     config.ensure_home()
-    config.write_config(path, values, post_terminal_input)
+    config.write_config(path, values, post_terminal_input, keep_awake_seconds)
     print(f"cctalk: {path} を作りました。cctalk bridge で起動できます")
 
 

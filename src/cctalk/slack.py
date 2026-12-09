@@ -3,7 +3,7 @@ import secrets
 import sys
 import urllib.request
 from collections import deque
-from collections.abc import Container
+from collections.abc import Callable, Container
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
@@ -155,9 +155,12 @@ def chunks(text: str, size: int = POST_CHUNK) -> list[str]:
 
 
 class Slack:
-    def __init__(self, web, user_id: str) -> None:
+    def __init__(
+        self, web, user_id: str, on_post: Callable[[], None] = lambda: None
+    ) -> None:
         self._web = web
         self._user = user_id
+        self._on_post = on_post
 
     async def open_channel(self, name: str) -> str | None:
         created = await self._call(
@@ -222,7 +225,7 @@ class Slack:
         kwargs = {"channel": channel, "text": prefix + escape(text), **NO_PREVIEW}
         if blocks is not None:
             kwargs["blocks"] = _prefixed(blocks, prefix) if mention else blocks
-        response = await self._call(self._web.chat_postMessage, **kwargs)
+        response = await self._post_message(**kwargs)
         return response["ts"] if response else None
 
     async def post_final(
@@ -239,12 +242,8 @@ class Slack:
             if note and index == len(pieces) - 1:
                 blocks.append(_context(escape(note)))
                 fallback += f"\n{escape(note)}"
-            await self._call(
-                self._web.chat_postMessage,
-                channel=channel,
-                text=fallback,
-                blocks=blocks,
-                **NO_PREVIEW,
+            await self._post_message(
+                channel=channel, text=fallback, blocks=blocks, **NO_PREVIEW
             )
 
     async def update(
@@ -258,6 +257,10 @@ class Slack:
                 text=escape(text),
                 blocks=blocks or [],
             )
+
+    async def _post_message(self, **kwargs):
+        self._on_post()
+        return await self._call(self._web.chat_postMessage, **kwargs)
 
     async def _call(self, method, **kwargs):
         try:

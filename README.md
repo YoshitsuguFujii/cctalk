@@ -77,7 +77,7 @@ To update, run `uv tool upgrade cctalk`. From a source checkout, use `uv tool in
 cctalk init
 ```
 
-It asks for the two tokens, the two IDs, and whether to also post input typed in the Claude Code terminal to Slack (off by default), then writes `~/.cctalk/config.toml` with mode 0600. Token input is not echoed. A value that does not look right (for example, a token without the `xoxb-` prefix) is asked for again. If the file already exists, it stops without overwriting.
+It asks for the two tokens, the two IDs, whether to also post input typed in the Claude Code terminal to Slack (off by default), and for how many seconds after an exchange with Slack to keep the Mac from sleeping (0 by default, which is off), then writes `~/.cctalk/config.toml` with mode 0600. Token input is not echoed. A value that does not look right (for example, a token without the `xoxb-` prefix) is asked for again. If the file already exists, it stops without overwriting.
 
 To write the file by hand instead, create `~/.cctalk` (mode 0700) and `~/.cctalk/config.toml` (mode 0600) with the following content. The bridge refuses to start unless the file mode is 0600.
 
@@ -87,9 +87,18 @@ slack_app_token = "xapp-..."
 team_id = "T..."
 user_id = "U..."
 post_terminal_input = false
+keep_awake_seconds = 1800
 ```
 
 Set `post_terminal_input` to `true` to also post input typed in the Claude Code terminal to Slack. To change it later, edit this line (add it if it is missing) and restart the `cctalk claude` session. The bridge does not need a restart. Write the value without quotes: with `"true"`, `cctalk claude` prints how to write it at startup and does not post.
+
+Set `keep_awake_seconds` to a number of seconds, and after each exchange between Slack and the bridge the Mac does not go into idle sleep for that many seconds. An exchange is one of your posts or button presses, or a post the bridge makes to a session channel (final responses, questions, approval requests, and so on). Each exchange restarts the count. Missing or 0 turns it off. It uses macOS's `caffeinate -i`. If `cctalk bridge` is started with the environment variable `CCTALK_KEEP_AWAKE_SECONDS` set, that value is used instead of the one in the file. After changing it, restart `cctalk bridge`. Write the value as an integer without quotes: otherwise the bridge prints how to write it and does not start.
+
+Only idle sleep is held off:
+
+- A Mac that is already asleep is not woken. While it sleeps, Slack posts do not reach the bridge
+- Sleep from closing the lid (without an external display) and sleep chosen from the menu are not prevented
+- The display turning off and the screen lock are not affected
 
 ## Usage
 
