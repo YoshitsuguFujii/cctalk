@@ -357,7 +357,7 @@ class Bridge:
         elif kind == "resolved":
             await self._expire(
                 lambda p: p.session_id == session.id and p.request_id == request_id,
-                lambda pending: "回答済み",
+                "回答済み",
             )
         elif kind == "turn_ended":
             await self._end_turn(session)
@@ -424,8 +424,8 @@ class Bridge:
         hangup.cancel()
         if reply.done() and not reply.cancelled():
             await send_line(writer, {"type": "answers", "answers": reply.result()})
-        elif hangup.done() and not hangup.cancelled() and _timed_out(hangup.result()):
-            await self._expire(lambda p: p.reply is reply, _withdrawn)
+        elif _timed_out(hangup):
+            await self._withdraw(reply)
         else:
             await self._expire(lambda p: p.reply is reply)
 
@@ -592,7 +592,7 @@ class Bridge:
         self._question_number += 1
         key = secrets.token_hex(16)
         number = self._question_number
-        text = f"Q{number} {pending.question.get('question', '')}"
+        text = _question_title(number, pending.question)
         blocks = question_blocks(number, pending.question, key)
         ts = await self._slack.post(pending.channel, text, blocks, mention=True)
         self._pending[key] = replace(pending, key=key, number=number, message_ts=ts)
@@ -600,24 +600,35 @@ class Bridge:
     async def _expire_session(self, session_id: str) -> None:
         await self._expire(lambda p: p.session_id == session_id)
 
-    async def _expire(self, condition, text=lambda pending: "失効しました") -> None:
+    async def _withdraw(self, reply: asyncio.Future) -> None:
+        pending = next((p for p in self._pending.values() if p.reply is reply), None)
+        if pending is not None:
+            title = _question_title(pending.number, pending.question)
+            await self._expire(
+                lambda p: p is pending,
+                f"{title}\n答えがなかったので取り下げました。応答の本文で聞き直します",
+            )
+
+    async def _expire(self, condition, text: str = "失効しました") -> None:
         for pending in [p for p in self._pending.values() if condition(p)]:
             del self._pending[pending.key]
             if pending.reply is not None:
                 pending.reply.cancel()
-            await self._slack.update(pending.channel, pending.message_ts, text(pending))
+            await self._slack.update(pending.channel, pending.message_ts, text)
 
 
-def _timed_out(line: bytes) -> bool:
+def _question_title(number: int, question: dict) -> str:
+    return f"Q{number} {question.get('question', '')}"
+
+
+def _timed_out(hangup: asyncio.Future) -> bool:
+    if not hangup.done() or hangup.cancelled() or hangup.exception() is not None:
+        return False
     try:
-        return json.loads(line) == TIMED_OUT
+        line = json.loads(hangup.result())
     except ValueError:
         return False
-
-
-def _withdrawn(pending: Pending) -> str:
-    question = pending.question.get("question", "")
-    return f"Q{pending.number} {question}\n答えがなかったので取り下げました。応答の本文で聞き直します"
+    return isinstance(line, dict) and line.get("type") == TIMED_OUT["type"]
 
 
 def _take_reactions(session: Session) -> list[Reaction]:

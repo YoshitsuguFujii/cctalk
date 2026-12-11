@@ -24,6 +24,7 @@ from helpers import (
 from cctalk import config, slack
 from cctalk.bridge import AlreadyRunning, Bridge
 from cctalk.claude_side import (
+    LINE_LIMIT,
     PREVIEW_LIMIT,
     ask,
     encode_line,
@@ -705,7 +706,7 @@ def test_複数の質問の途中で時間切れになると答えていない�
         web = FakeWeb()
         async with running_bridge(socket_path, web) as bridge:
             session, channel = await connect_claude(web, socket_path)
-            asked = start_question(session, socket_path, [COLOR, TOPPINGS], timeout=0.5)
+            asked = start_question(session, socket_path, [COLOR, TOPPINGS], timeout=1.0)
             await next_post(web, channel, 0)
             await bridge.handle_slack(message("answer 1 赤", channel))
             second = await next_post(web, channel, 1)
@@ -732,6 +733,26 @@ def test_時間切れの前に端末で質問を中断すると投稿は失効�
             post = await next_post(web, channel, 0)
             asked.cancel()
             await asyncio.gather(asked, return_exceptions=True)
+            await eventually(lambda: web.updated_text(post["ts"]))
+            await session.stop()
+        return web.updated_text(post["ts"])
+
+    assert asyncio.run(scenario()) == "失効しました"
+
+
+def test_質問のhookとの接続が読めない行で切れても投稿は失効しましたに変わる(
+    socket_path,
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web):
+            session, channel = await connect_claude(web, socket_path)
+            _, writer = await asyncio.open_unix_connection(socket_path)
+            question = {"type": "question", "id": session.id, "questions": [COLOR]}
+            writer.write(encode_line(question))
+            post = await next_post(web, channel, 0)
+            writer.write(b"x" * (LINE_LIMIT + 1))
+            writer.close()
             await eventually(lambda: web.updated_text(post["ts"]))
             await session.stop()
         return web.updated_text(post["ts"])
