@@ -740,8 +740,18 @@ def test_時間切れの前に端末で質問を中断すると投稿は失効�
     assert asyncio.run(scenario()) == "失効しました"
 
 
-def test_質問のhookとの接続が読めない行で切れても投稿は失効しましたに変わる(
-    socket_path,
+@pytest.mark.parametrize(
+    "line",
+    [
+        b"x" * (LINE_LIMIT + 1),
+        b"not json\n",
+        b"[" * 100_000 + b"\n",
+        encode_line({"type": "other"}),
+    ],
+    ids=["上限を超える行", "JSONでない行", "深く入れ子の行", "時間切れでない行"],
+)
+def test_質問のhookとの接続が時間切れの知らせ以外の行で切れると投稿は失効しましたに変わる(
+    socket_path, line
 ):
     async def scenario():
         web = FakeWeb()
@@ -751,7 +761,7 @@ def test_質問のhookとの接続が読めない行で切れても投稿は失�
             question = {"type": "question", "id": session.id, "questions": [COLOR]}
             writer.write(encode_line(question))
             post = await next_post(web, channel, 0)
-            writer.write(b"x" * (LINE_LIMIT + 1))
+            writer.write(line)
             writer.close()
             await eventually(lambda: web.updated_text(post["ts"]))
             await session.stop()

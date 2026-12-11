@@ -419,12 +419,12 @@ class Bridge:
                 reply=reply,
             )
         )
-        hangup = asyncio.ensure_future(reader.readline())
-        await asyncio.wait({reply, hangup}, return_when=asyncio.FIRST_COMPLETED)
-        hangup.cancel()
+        next_line = asyncio.ensure_future(reader.readline())
+        await asyncio.wait({reply, next_line}, return_when=asyncio.FIRST_COMPLETED)
+        next_line.cancel()
         if reply.done() and not reply.cancelled():
             await send_line(writer, {"type": "answers", "answers": reply.result()})
-        elif _timed_out(hangup):
+        elif _timed_out(next_line):
             await self._withdraw(reply)
         else:
             await self._expire(lambda p: p.reply is reply)
@@ -621,12 +621,14 @@ def _question_title(number: int, question: dict) -> str:
     return f"Q{number} {question.get('question', '')}"
 
 
-def _timed_out(hangup: asyncio.Future) -> bool:
-    if not hangup.done() or hangup.cancelled() or hangup.exception() is not None:
+def _timed_out(next_line: asyncio.Future) -> bool:
+    """hook が時間切れを知らせたか。ほかの行や読み取りの失敗は、接続の切断として扱う。"""
+    done = next_line.done() and not next_line.cancelled()
+    if not done or next_line.exception() is not None:
         return False
     try:
-        line = json.loads(hangup.result())
-    except ValueError:
+        line = json.loads(next_line.result())
+    except (ValueError, RecursionError):
         return False
     return isinstance(line, dict) and line.get("type") == TIMED_OUT["type"]
 
