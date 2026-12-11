@@ -14,6 +14,12 @@ from cctalk import config
 RECONNECT_SECONDS = 3
 ASK_TIMEOUT_SECONDS = 600
 STATUSLINE_TIMEOUT_SECONDS = 10
+WITHDRAWN = (
+    "利用者はこの質問に時間内に答えませんでした。質問は取り下げました。"
+    "AskUserQuestion を呼び直さず、仮定で進めず、質問と選択肢を最終応答の本文に書いて"
+    "ターンを終え、利用者の返事を待ってください。"
+)
+TIMED_OUT = {"type": "timeout"}
 LINE_LIMIT = 16 * 1024 * 1024
 PREVIEW_LIMIT = 10000
 # 「·」は、Claude Code が表示用に置き換えた文字の跡
@@ -81,6 +87,16 @@ def hook_output(questions: list, answers: dict) -> dict:
             "hookEventName": "PreToolUse",
             "permissionDecision": "allow",
             "updatedInput": {"questions": questions, "answers": answers},
+        }
+    }
+
+
+def withdrawal_output() -> dict:
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": WITHDRAWN,
         }
     }
 
@@ -282,7 +298,12 @@ async def ask(
             writer, {"type": "question", "id": session_id, "questions": questions}
         )
         line = await asyncio.wait_for(reader.readline(), timeout)
-    except (OSError, TimeoutError):
+    except TimeoutError:
+        # 端末のダイアログに回すと、Slack から答えられず、そのあとのやりとりも Slack に流れない
+        with contextlib.suppress(OSError):
+            await send_line(writer, TIMED_OUT)
+        return withdrawal_output()
+    except OSError:
         return None
     finally:
         writer.close()

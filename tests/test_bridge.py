@@ -650,7 +650,7 @@ def test_時間切れの質問への遅れた回答は次の質問の回答に�
         web = FakeWeb()
         async with running_bridge(socket_path, web) as bridge:
             session, channel = await connect_claude(web, socket_path)
-            timed_out = await start_question(session, socket_path, [COLOR], timeout=0.2)
+            await start_question(session, socket_path, [COLOR], timeout=0.2)
             expired = web.session_posts(channel)[0]
             await eventually(lambda: web.updated_text(expired["ts"]))
             asked = start_question(session, socket_path, [TOPPINGS])
@@ -660,14 +660,83 @@ def test_時間切れの質問への遅れた回答は次の質問の回答に�
             await bridge.handle_slack(message("answer 2 海苔", channel))
             output = await asked
             await session.stop()
-        return timed_out, web.updated_text(expired["ts"]), reply, output
+        return reply, output
 
-    timed_out, expired_text, reply, output = asyncio.run(scenario())
+    reply, output = asyncio.run(scenario())
 
-    assert timed_out is None
-    assert expired_text == "失効しました"
     assert reply["text"] == NOT_PENDING
     assert output == expected_hook_output([TOPPINGS], {"具は？": "海苔"})
+
+
+def test_時間切れの質問はhookが取り下げて本文で聞き直すよう返し投稿は質問の文を残して取り下げを伝える(
+    socket_path,
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web):
+            session, channel = await connect_claude(web, socket_path)
+            output = await start_question(session, socket_path, [COLOR], timeout=0.2)
+            post = web.session_posts(channel)[0]
+            await eventually(lambda: web.updated_text(post["ts"]))
+            await session.stop()
+        return output, web.updated_text(post["ts"])
+
+    output, updated = asyncio.run(scenario())
+
+    decision = output["hookSpecificOutput"]
+    assert decision["hookEventName"] == "PreToolUse"
+    assert decision["permissionDecision"] == "deny"
+    for instruction in (
+        "AskUserQuestion を呼び直さず",
+        "仮定で進めず",
+        "質問と選択肢を最終応答の本文に書いて",
+    ):
+        assert instruction in decision["permissionDecisionReason"]
+    assert (
+        updated
+        == "Q1 色は？\n答えがなかったので取り下げました。応答の本文で聞き直します"
+    )
+
+
+def test_複数の質問の途中で時間切れになると答えていない質問の文を残して取り下げを伝える(
+    socket_path,
+):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web) as bridge:
+            session, channel = await connect_claude(web, socket_path)
+            asked = start_question(session, socket_path, [COLOR, TOPPINGS], timeout=0.5)
+            await next_post(web, channel, 0)
+            await bridge.handle_slack(message("answer 1 赤", channel))
+            second = await next_post(web, channel, 1)
+            output = await asked
+            await eventually(lambda: web.updated_text(second["ts"]))
+            await session.stop()
+        return output, web.updated_text(second["ts"])
+
+    output, updated = asyncio.run(scenario())
+
+    assert output["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert (
+        updated
+        == "Q2 具は？\n答えがなかったので取り下げました。応答の本文で聞き直します"
+    )
+
+
+def test_時間切れの前に端末で質問を中断すると投稿は失効しましたに変わる(socket_path):
+    async def scenario():
+        web = FakeWeb()
+        async with running_bridge(socket_path, web):
+            session, channel = await connect_claude(web, socket_path)
+            asked = start_question(session, socket_path, [COLOR])
+            post = await next_post(web, channel, 0)
+            asked.cancel()
+            await asyncio.gather(asked, return_exceptions=True)
+            await eventually(lambda: web.updated_text(post["ts"]))
+            await session.stop()
+        return web.updated_text(post["ts"])
+
+    assert asyncio.run(scenario()) == "失効しました"
 
 
 @pytest.mark.parametrize("text", ["青", "answer1 青", "answered?"])

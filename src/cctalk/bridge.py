@@ -10,7 +10,12 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 
-from cctalk.claude_side import LINE_LIMIT, answerable_from_slack, send_line
+from cctalk.claude_side import (
+    LINE_LIMIT,
+    TIMED_OUT,
+    answerable_from_slack,
+    send_line,
+)
 from cctalk.codex_side import CodexConnection
 from cctalk.config import (
     CONTEXT_PERCENTS,
@@ -352,7 +357,7 @@ class Bridge:
         elif kind == "resolved":
             await self._expire(
                 lambda p: p.session_id == session.id and p.request_id == request_id,
-                "回答済み",
+                lambda pending: "回答済み",
             )
         elif kind == "turn_ended":
             await self._end_turn(session)
@@ -414,11 +419,13 @@ class Bridge:
                 reply=reply,
             )
         )
-        hangup = asyncio.ensure_future(reader.read())
+        hangup = asyncio.ensure_future(reader.readline())
         await asyncio.wait({reply, hangup}, return_when=asyncio.FIRST_COMPLETED)
         hangup.cancel()
         if reply.done() and not reply.cancelled():
             await send_line(writer, {"type": "answers", "answers": reply.result()})
+        elif hangup.done() and not hangup.cancelled() and _timed_out(hangup.result()):
+            await self._expire(lambda p: p.reply is reply, _withdrawn)
         else:
             await self._expire(lambda p: p.reply is reply)
 
@@ -593,12 +600,24 @@ class Bridge:
     async def _expire_session(self, session_id: str) -> None:
         await self._expire(lambda p: p.session_id == session_id)
 
-    async def _expire(self, condition, text: str = "失効しました") -> None:
+    async def _expire(self, condition, text=lambda pending: "失効しました") -> None:
         for pending in [p for p in self._pending.values() if condition(p)]:
             del self._pending[pending.key]
             if pending.reply is not None:
                 pending.reply.cancel()
-            await self._slack.update(pending.channel, pending.message_ts, text)
+            await self._slack.update(pending.channel, pending.message_ts, text(pending))
+
+
+def _timed_out(line: bytes) -> bool:
+    try:
+        return json.loads(line) == TIMED_OUT
+    except ValueError:
+        return False
+
+
+def _withdrawn(pending: Pending) -> str:
+    question = pending.question.get("question", "")
+    return f"Q{pending.number} {question}\n答えがなかったので取り下げました。応答の本文で聞き直します"
 
 
 def _take_reactions(session: Session) -> list[Reaction]:

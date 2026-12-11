@@ -192,7 +192,9 @@ Claude Code and Codex differ slightly in what they support.
 
 - Questions appear one at a time with a number such as `Q7`. Options can be answered with buttons
 - For free text and multi-select, write `answer 7 yes` or `answer 7 label1, label2`. `answer` only takes effect when the number matches the question currently shown and it is written in that session's channel
-- A Claude Code question falls back to the terminal dialog if left unanswered for 10 minutes. While it is waiting, you cannot answer it in the terminal
+- A Claude Code question is withdrawn if left unanswered for 10 minutes. The Slack post changes to say it was withdrawn, and Claude Code asks again in its final message, with the question and its options. You can reply from Slack or from the terminal, as an ordinary instruction
+  - cctalk only asks Claude Code to ask again, so it may go on without asking. The question text stays in Slack
+  - While it is waiting for the 10 minutes, you cannot answer it in the terminal
 
 ### Allowing or denying execution
 
